@@ -1,5 +1,8 @@
 # Boond browser extensions
 
+Firefox is published on addons.mozilla.org:
+[**Boond for Firefox**](https://addons.mozilla.org/addon/boond/).
+
 Prebuilt Chrome and Firefox extensions, based on the MIT-licensed Raindrop.io
 client. The UI is unchanged except for the server-connection layer. See
 [`LICENSE`](LICENSE) for the MIT notice.
