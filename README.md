@@ -95,7 +95,7 @@ the Go binary. The full contract and reconstructed architecture live under
 
 ## Releases
 
-The latest release is [`v0.16.10`](https://github.com/boond-dev/server/releases/tag/v0.16.10). The server and web images are **v0.16.10**. The extension bundles are currently
+The latest release is [`v0.16.11`](https://github.com/boond-dev/server/releases/tag/v0.16.11). The server and web images are **v0.16.11**. The extension bundles are currently
 `6.8.6-b0.15`. Firefox is published on addons.mozilla.org:
 [**Boond for Firefox**](https://addons.mozilla.org/addon/boond/). Chrome is not published
 to the Chrome Web Store, so use the release ZIP or load the unpacked build.
@@ -219,6 +219,7 @@ and an optional renderer are implemented. Reminder
 delivery, broken-link checks, rendered-content search, and social sign-in remain
 deferred; Dropbox/GDrive/OneDrive destinations are still pending.
 See [`PROGRESS.md`](PROGRESS.md) for the running log.
+
 
 
 
