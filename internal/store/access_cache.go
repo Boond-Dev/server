@@ -51,3 +51,21 @@ func (c *accessCache) put(userID int64, e accessEntry) {
 	c.entries[userID] = e
 	c.mu.Unlock()
 }
+
+func (c *accessCache) delete(userIDs ...int64) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	for _, userID := range userIDs {
+		delete(c.entries, userID)
+	}
+	c.mu.Unlock()
+}
+
+// invalidateAccessCache drops cached collection access for users affected by a
+// mutation. The cache is request-scoped, but a single request can read access,
+// mutate, then read again (creating a child after validating its parent).
+func invalidateAccessCache(ctx context.Context, userIDs ...int64) {
+	cacheFrom(ctx).delete(userIDs...)
+}

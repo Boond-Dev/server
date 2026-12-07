@@ -173,8 +173,8 @@ func (s *Store) Unshare(ctx context.Context, userID, collectionID int64) error {
 	if c.Access.Level < 2 {
 		return domain.Forbidden("no access")
 	}
+	var users []int64
 	if c.Access.Level == 4 {
-		var users []int64
 		rows, err := s.DB.Query(ctx, `SELECT user_id FROM collection_shares WHERE collection_id=$1`, collectionID)
 		if err != nil {
 			return err
@@ -209,6 +209,7 @@ func (s *Store) Unshare(ctx context.Context, userID, collectionID int64) error {
 		_, _ = s.DB.Exec(ctx, `DELETE FROM group_collections WHERE collection_id=$1
 			AND group_id IN (SELECT id FROM user_groups WHERE user_id=$2)`, collectionID, userID)
 	}
+	invalidateAccessCache(ctx, append([]int64{userID}, users...)...)
 	return s.bumpCollectionTree(ctx, collectionID)
 }
 
@@ -235,6 +236,7 @@ func (s *Store) UpdateShareRole(ctx context.Context, ownerID, collectionID, targ
 		return domain.NotFound("collaborator not found")
 	}
 	_, _ = s.DB.Exec(ctx, `UPDATE users SET last_action=nextval('last_action_seq') WHERE id=$1`, targetID)
+	invalidateAccessCache(ctx, ownerID, targetID)
 	return s.bumpCollectionTree(ctx, collectionID)
 }
 
@@ -255,6 +257,7 @@ func (s *Store) RemoveShare(ctx context.Context, ownerID, collectionID, targetID
 	_, _ = s.DB.Exec(ctx, `DELETE FROM group_collections WHERE collection_id=$1
 		AND group_id IN (SELECT id FROM user_groups WHERE user_id=$2)`, collectionID, targetID)
 	_, _ = s.DB.Exec(ctx, `UPDATE users SET last_action=nextval('last_action_seq') WHERE id=$1`, targetID)
+	invalidateAccessCache(ctx, ownerID, targetID)
 	return s.bumpCollectionTree(ctx, collectionID)
 }
 
@@ -308,6 +311,7 @@ func (s *Store) JoinByToken(ctx context.Context, userID int64, token string) (in
 		return 0, "", err
 	}
 	_, _ = s.DB.Exec(ctx, `UPDATE users SET last_action=nextval('last_action_seq') WHERE id=$1`, userID)
+	invalidateAccessCache(ctx, userID)
 	if err := s.bumpCollectionTree(ctx, collectionID); err != nil {
 		return 0, "", err
 	}

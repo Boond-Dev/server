@@ -302,6 +302,10 @@ func TestIntegrationHTTPSharingPublic(t *testing.T) {
 	ownerClient.do("POST", "/v1/auth/email/login", map[string]any{"email": "owner", "password": "password123"}, http.StatusOK)
 	created := ownerClient.do("POST", "/v1/collection", map[string]any{"title": "Public Work"}, http.StatusOK)
 	cid := int64(created["item"].(map[string]any)["_id"].(float64))
+	child := ownerClient.do("POST", "/v1/collection", map[string]any{"title": "Nested Work", "parentId": cid}, http.StatusOK)
+	if child["item"].(map[string]any)["title"] != "Nested Work" {
+		t.Fatalf("nested collection response=%+v", child)
+	}
 	ownerClient.do("PUT", fmt.Sprintf("/v1/collection/%d", cid), map[string]any{"public": true}, http.StatusOK)
 	ownerClient.do("POST", "/v1/raindrop", map[string]any{
 		"link": "https://example.com/public", "title": "Public drop", "collectionId": cid,

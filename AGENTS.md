@@ -6,8 +6,8 @@ This repository ships **both** a server image and a web image from the same comm
 Follow this every time, without being asked:
 
 1. **Version**
-   - The latest built release is **v0.16.10** (server and web).
-   - The next build must be **v0.16.11**, then **v0.16.12**, **v0.16.13**, ...
+   - The latest built release is **v0.16.11** (server and web).
+   - The next build must be **v0.16.12**, then **v0.16.13**, **v0.16.14**, ...
    - Never reuse a version tag. Never silently fall back to `latest` only.
    - If the user asks for a new feature release, still increment the patch unless
      they explicitly ask for a minor/major bump.
@@ -20,7 +20,7 @@ Follow this every time, without being asked:
 3. **Build both images with the same version**
    - Server: `.github/workflows/build-push.yml`
    - Web: `.github/workflows/build-web.yml`
-   - Dispatch both with `tags=vX.Y.Z,latest`, using the next version (currently `v0.16.11`).
+   - Dispatch both with `tags=vX.Y.Z,latest`, using the next version (currently `v0.16.12`).
    - Wait for both workflow runs to finish successfully.
    - Verify both the version tag and `latest` manifests were pushed.
 
@@ -31,6 +31,7 @@ Follow this every time, without being asked:
      image names, and deployment command.
 
 See [docs/releases.md](docs/releases.md) for the exact commands.
+
 
 
 

@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Boond API",
-    "version": "0.16.10",
+    "version": "0.16.11",
     "description": "Self-hosted Raindrop.io-compatible bookmark API. Most endpoints are available under both `/v1` and `/rest/v1`. Authenticate with the `boond_session` cookie or a Bearer/OAuth token. This document is served by the same binary at `/docs` and `/openapi.json`."
   },
   "servers": [

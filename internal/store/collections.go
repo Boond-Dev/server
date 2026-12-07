@@ -308,6 +308,7 @@ func (s *Store) CreateCollection(ctx context.Context, ownerID int64, in domain.C
 	if parent == nil && collectionOwner == ownerID {
 		_ = s.appendToFirstGroup(ctx, ownerID, id)
 	}
+	invalidateAccessCache(ctx, ownerID, collectionOwner)
 	return s.GetCollection(ctx, ownerID, id)
 }
 
@@ -463,6 +464,7 @@ func (s *Store) UpdateCollection(ctx context.Context, userID, id int64, in domai
 			_, _ = s.DB.Exec(ctx, `DELETE FROM group_collections WHERE collection_id=$1`, id)
 		}
 	}
+	invalidateAccessCache(ctx, userID)
 	return s.GetCollection(ctx, userID, id)
 }
 
@@ -526,6 +528,7 @@ func (s *Store) DeleteCollection(ctx context.Context, userID, id int64) error {
 	if err != nil {
 		return err
 	}
+	invalidateAccessCache(ctx, userID)
 	return s.RefreshStats(ctx, userID)
 }
 
@@ -597,6 +600,7 @@ func (s *Store) CleanCollections(ctx context.Context, userID int64) (int, error)
 			break
 		}
 	}
+	invalidateAccessCache(ctx, userID)
 	return total, nil
 }
 
