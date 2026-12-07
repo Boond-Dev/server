@@ -1,13 +1,4 @@
-import { target, environment } from '~target'
 import { APP_BASE_URL } from '~data/constants/app'
-
-//safari extension in-app purchase
-let overrideProLink = ''
-if (target == 'extension')
-    if (environment.includes('safari-ios'))
-        overrideProLink = 'https://api.raindrop.io/v1/auth/jwt?done_uri=raindrop://settings/pro'
-    else if (environment.includes('safari'))
-        overrideProLink = 'https://api.raindrop.io/v1/auth/jwt?done_uri=rniomacsafari://subscribe'
 
 export default {
     app: {
@@ -55,12 +46,11 @@ export default {
     },
 
     pro: {
-        'buy': overrideProLink || 'https://raindrop.io/pro/buy',
-        'frame': 'https://raindrop.io/pro?frame=1',
-        'compare': overrideProLink || 'https://raindrop.io/pro',
-        'faq': 'https://help.raindrop.io/premium-features#faq',
-        'help-change-billing-cycle': 'https://help.raindrop.io/premium-features#managing-your-subscription',
-        'help-learn-more': 'https://help.raindrop.io/premium-features'
+        'buy': 'https://github.com/Boond-Dev/server',
+        'frame': 'https://github.com/Boond-Dev/server',
+        'compare': 'https://github.com/Boond-Dev/server',
+        'faq': 'https://github.com/Boond-Dev/server',
+        'help-learn-more': 'https://github.com/Boond-Dev/server'
     },
 
     dev: {

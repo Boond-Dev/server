@@ -3,6 +3,8 @@
 Firefox is published on addons.mozilla.org:
 [**Boond for Firefox**](https://addons.mozilla.org/addon/boond/).
 
+Boond has no paid features. The extension ships no Pro/payment UI.
+
 Prebuilt Chrome and Firefox extensions, based on the MIT-licensed Raindrop.io
 client. The UI is unchanged except for the server-connection layer. See
 [`LICENSE`](LICENSE) for the MIT notice.
@@ -12,15 +14,15 @@ client. The UI is unchanged except for the server-connection layer. See
 Boond extensions use `vUpstream-bOurversion`:
 
 ```text
-6.8.6-b0.15
+6.8.6-b0.16
 ```
 
 `6.8.6` is the Boond extension version derived from the upstream client;
-`b0.15` is the Boond release suffix. The source of truth is
+`b0.16` is the Boond release suffix. The source of truth is
 [`version.json`](version.json). Browser manifests require numeric versions, so
-the manifest uses `6.8.6.15`; Chrome exposes `6.8.6-b0.15` as `version_name`.
+the manifest uses `6.8.6.16`; Chrome exposes `6.8.6-b0.16` as `version_name`.
 Firefox/AMO does not display a separate `version_name`, so its manifest version is
-numeric, but the repository and release artifacts use `6.8.6-b0.15`.
+numeric, but the repository and release artifacts use `6.8.6-b0.16`.
 
 ## How it works
 
