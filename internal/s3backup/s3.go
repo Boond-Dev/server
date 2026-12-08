@@ -86,6 +86,9 @@ func publicIP(ip net.IP) bool {
 	for _, raw := range []string{
 		"0.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "192.0.0.0/24",
 		"198.18.0.0/15", "240.0.0.0/4", "fc00::/7", "fe80::/10", "ff00::/8",
+		// IPv4-embedded and NAT64 forms reach the v4 address space through a v6
+		// literal; archive.go already rejects them.
+		"64:ff9b::/96", "64:ff9b:1::/48", "2002::/16",
 	} {
 		_, network, _ := net.ParseCIDR(raw)
 		if network != nil && network.Contains(ip) {
@@ -234,7 +237,7 @@ func sign(req *http.Request, accessKey, secretKey, region string, now time.Time,
 
 	canonicalRequest := strings.Join([]string{
 		req.Method,
-		req.URL.EscapedPath(),
+		canonicalURI(req.URL),
 		canonicalQuery(req.URL),
 		canonicalHeaders.String(),
 		signedHeaders,
@@ -251,6 +254,40 @@ func sign(req *http.Request, accessKey, secretKey, region string, now time.Time,
 	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+accessKey+"/"+scope+
 		", SignedHeaders="+signedHeaders+", Signature="+signature)
 	return req
+}
+
+// canonicalURI builds the SigV4 canonical URI. url.URL.EscapedPath() leaves
+// sub-delimiters such as $&()=: unescaped, which AWS re-encodes, so any key
+// containing one produced SignatureDoesNotMatch on every request. SigV4 requires
+// everything except unreserved characters and "/" to be percent-encoded.
+func canonicalURI(u *url.URL) string {
+	escaped := u.EscapedPath()
+	if escaped == "" {
+		return "/"
+	}
+	segments := strings.Split(escaped, "/")
+	for i, segment := range segments {
+		raw, err := url.PathUnescape(segment)
+		if err != nil {
+			raw = segment
+		}
+		segments[i] = sigV4Escape(raw)
+	}
+	return strings.Join(segments, "/")
+}
+
+func sigV4Escape(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+			c == '-' || c == '_' || c == '.' || c == '~' {
+			b.WriteByte(c)
+			continue
+		}
+		fmt.Fprintf(&b, "%%%02X", c)
+	}
+	return b.String()
 }
 
 func canonicalQuery(u *url.URL) string {

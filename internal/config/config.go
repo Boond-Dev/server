@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/hkdf"
@@ -83,9 +84,24 @@ type Config struct {
 	UserS3AllowPrivate    bool
 }
 
-var parseIssues []string
+var (
+	// Load mutates the package-level parseIssues collector, so concurrent calls
+	// (an admin saving settings while another request validates them) raced.
+	loadMu      sync.Mutex
+	parseIssues []string
+	// validateOnly stops Load from creating a secret file while it is only
+	// validating candidate settings.
+	validateOnly bool
+)
+
+// placeholderSecret is substituted for the real key during validation so that
+// validating a new BOOND_STORAGE_PATH cannot create a fresh secret (which would
+// invalidate every session and make sealed TOTP/S3/SMTP secrets unreadable).
+const placeholderSecret = "boond-validation-only-placeholder-secret"
 
 func Load() (Config, error) {
+	loadMu.Lock()
+	defer loadMu.Unlock()
 	parseIssues = nil
 	public, err := envURL("BOOND_PUBLIC_URL", "http://localhost:8080")
 	if err != nil {
@@ -253,6 +269,17 @@ func Load() (Config, error) {
 		cfg.UserQuotaBytes < 0 || cfg.RateLimitPerMin <= 0 {
 		return Config{}, errors.New("session/body/upload/quota/rate-limit values must be positive")
 	}
+	// These limits gate blob caps and the link cache; zero used to disable the cap
+	// entirely (an unbounded cache or unlimited archive/export size).
+	if cfg.ExportMaxBytes <= 0 || cfg.ArchiveMaxBytes <= 0 || cfg.LinkCacheMaxSize <= 0 ||
+		cfg.MaxImagePixels <= 0 || cfg.MaxConfigBytes <= 0 {
+		return Config{}, errors.New("export/archive/link-cache/image/config limits must be positive")
+	}
+	if cfg.RenderURL == "" {
+		// empty means "no renderer"; that is a valid configuration.
+	} else if !strings.HasPrefix(cfg.RenderURL, "https://") && !strings.HasPrefix(cfg.RenderURL, "http://") {
+		return Config{}, errors.New("BOOND_RENDER_URL must be an http(s) URL")
+	}
 	return cfg, nil
 }
 
@@ -357,6 +384,15 @@ func IsEditableEnv(key string) bool { return editableEnvSet[key] }
 // reloads the configuration. The caller should run this immediately after the
 // store is opened and before constructing HTTP services.
 func ValidateOverrides(values map[string]string) error {
+	// Validation must not materialise a secret for a candidate storage path.
+	loadMu.Lock()
+	validateOnly = true
+	loadMu.Unlock()
+	defer func() {
+		loadMu.Lock()
+		validateOnly = false
+		loadMu.Unlock()
+	}()
 	old := make(map[string]string, len(values))
 	present := make(map[string]bool, len(values))
 	for key, value := range values {
@@ -406,14 +442,23 @@ func loadOrCreateSecret(storagePath string) ([]byte, bool, error) {
 	if b, err := os.ReadFile(path); err == nil {
 		_ = os.Chmod(path, 0o600)
 		existing := strings.TrimSpace(string(b))
-		if existing != "" && existing != retiredExampleSecret {
+		if len(existing) < 32 {
+			// Silently regenerating would invalidate sessions and make every sealed
+			// TOTP/S3/SMTP secret unreadable, so stop and let the operator decide.
+			return nil, false, fmt.Errorf("secret file %s is too short (%d bytes); restore it from a backup or delete it to generate a new one", path, len(existing))
+		}
+		if existing != retiredExampleSecret {
 			return []byte(existing), rotated, nil
 		}
 		rotated = true
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, false, fmt.Errorf("read JWT secret: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if validateOnly {
+		return []byte(placeholderSecret), false, nil
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, false, fmt.Errorf("create secret directory: %w", err)
 	}
 	secret := make([]byte, 32)
@@ -421,7 +466,31 @@ func loadOrCreateSecret(storagePath string) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	encoded := base64.RawURLEncoding.EncodeToString(secret)
-	if err := os.WriteFile(path, []byte(encoded+"\n"), 0o600); err != nil {
+	// Write to a temporary file and rename: a crash mid-write must not leave a
+	// truncated key behind, which would silently rotate the secret next start.
+	tmp, err := os.CreateTemp(dir, ".jwt.key-*")
+	if err != nil {
+		return nil, false, fmt.Errorf("persist JWT secret: %w", err)
+	}
+	tmpName := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}
+	if _, err := tmp.WriteString(encoded + "\n"); err != nil {
+		cleanup()
+		return nil, false, fmt.Errorf("persist JWT secret: %w", err)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		cleanup()
+		return nil, false, fmt.Errorf("persist JWT secret: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return nil, false, fmt.Errorf("persist JWT secret: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
 		return nil, false, fmt.Errorf("persist JWT secret: %w", err)
 	}
 	return []byte(encoded), rotated, nil

@@ -75,7 +75,11 @@ func run() error {
 			if strings.HasPrefix(value, "enc:v1:") {
 				plain, err := auth.Open(cfg.SealingKey, strings.TrimPrefix(value, "enc:v1:"))
 				if err != nil {
+					// Drop the value (so it does not override the environment with an
+					// empty string) but say so: the sealing key changed and the
+					// operator has to re-enter it.
 					delete(settings, key)
+					log.Warn("saved setting could not be decrypted with the current sealing key; re-enter it in the admin settings", "key", key)
 					continue
 				}
 				settings[key] = plain

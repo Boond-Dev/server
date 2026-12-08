@@ -63,6 +63,12 @@ func (m *Mailer) Send(ctx context.Context, to, subject, body string) error {
 	if err != nil {
 		return err
 	}
+	// Bound the whole SMTP conversation, not just the dial: a server that accepts
+	// the connection and then stalls used to hold the goroutine forever.
+	if err := conn.SetDeadline(time.Now().Add(m.Timeout)); err != nil {
+		_ = conn.Close()
+		return err
+	}
 	client, err := smtp.NewClient(conn, m.Host)
 	if err != nil {
 		_ = conn.Close()
@@ -70,10 +76,14 @@ func (m *Mailer) Send(ctx context.Context, to, subject, body string) error {
 	}
 	defer client.Close()
 	if !m.ImplicitTLS && m.StartTLS {
-		if ok, _ := client.Extension("STARTTLS"); ok {
-			if err := client.StartTLS(&tls.Config{ServerName: m.Host, MinVersion: tls.VersionTLS12}); err != nil {
-				return err
-			}
+		ok, _ := client.Extension("STARTTLS")
+		if !ok {
+			// BOOND_SMTP_STARTTLS=true promises an encrypted channel; silently
+			// continuing in plaintext would leak the password and the message.
+			return errors.New("smtp server does not offer STARTTLS")
+		}
+		if err := client.StartTLS(&tls.Config{ServerName: m.Host, MinVersion: tls.VersionTLS12}); err != nil {
+			return err
 		}
 	}
 	if m.Username != "" {

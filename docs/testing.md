@@ -778,3 +778,5 @@ the checklist with the person who performed it.
 | `TestPageOffsetDoesNotOverflow` | `MaxInt` page never yields a negative OFFSET |
 | `TestIntegrationHighlightsAreScoped` | a collaborator sees no highlights on a shared bookmark and cannot delete the author's highlight by id |
 | `TestIntegrationTagListDoesNotLeak` | `GET /tags/0` lists only the caller's Unsorted tags |
+| `TestCanonicalURIEncodesSubDelimiters` | `$&()=:` in an object key are percent-encoded in the SigV4 canonical URI |
+| `TestPublicIPRejectsNAT64AndSixToFour` | NAT64/6to4 literals rejected, a real public IPv4 accepted |
