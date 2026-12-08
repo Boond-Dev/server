@@ -16,6 +16,11 @@ Follow this every time, without being asked:
    - `go test ./...`
    - relevant integration tests (`go test -tags=integration ./internal/httpapi -run ...`)
    - build the web bundle when web overrides changed.
+   - extension overrides changed: `node extension/scripts/lint-overrides.cjs` **and**
+     rebuild/repackage both extension bundles. The lint catches imports dropped from
+     an override while still used, which crashes the popup silently (blank popup, no
+     visible error). Release the extension version from `extension/version.json`
+     (`6.8.6-b0.NN`); bump it whenever bundle contents change.
 
 3. **Build both images with the same version**
    - Server: `.github/workflows/build-push.yml`

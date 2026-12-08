@@ -14,15 +14,15 @@ client. The UI is unchanged except for the server-connection layer. See
 Boond extensions use `vUpstream-bOurversion`:
 
 ```text
-6.8.6-b0.16
+6.8.6-b0.17
 ```
 
 `6.8.6` is the Boond extension version derived from the upstream client;
-`b0.16` is the Boond release suffix. The source of truth is
+`b0.17` is the Boond release suffix. The source of truth is
 [`version.json`](version.json). Browser manifests require numeric versions, so
-the manifest uses `6.8.6.16`; Chrome exposes `6.8.6-b0.16` as `version_name`.
+the manifest uses `6.8.6.17`; Chrome exposes `6.8.6-b0.17` as `version_name`.
 Firefox/AMO does not display a separate `version_name`, so its manifest version is
-numeric, but the repository and release artifacts use `6.8.6-b0.16`.
+numeric, but the repository and release artifacts use `6.8.6-b0.17`.
 
 ## How it works
 
@@ -156,6 +156,7 @@ From an upstream `raindropio/app` checkout:
 cp -R web/overrides/. ./          # web connection patches
 cp -R extension/overrides/. ./    # extension onboarding + API resolution
 npm ci --ignore-scripts
+node extension/scripts/lint-overrides.cjs   # fail on undefined identifiers
 BOOND_SELFHOST=true npm run build:extension:chrome
 BOOND_SELFHOST=true npm run build:extension:firefox
 node extension/scripts/fix-extension-bundles.cjs dist/chrome/prod
@@ -164,6 +165,11 @@ node extension/scripts/build-manifest.cjs . dist/chrome/prod chrome
 node extension/scripts/build-manifest.cjs . dist/firefox/prod firefox
 node extension/scripts/validate-manifest.cjs dist/firefox/prod/manifest.json
 ```
+
+`lint-overrides.cjs` is the popup smoke test that runs without a browser: overrides
+replace whole upstream files, so dropping an import that is still used (for example
+`environment` in `config/links.js`) throws while the bundle evaluates and leaves the
+popup blank. Run it before every build.
 
 `fix-extension-bundles.cjs` removes the one core-js circular import that otherwise
 crashes the popup with `TypeError: r is not a function`, and changes first-run popup
@@ -181,6 +187,7 @@ script so it can include icons and locales from the source tree.
 - The extension is not production-ready; see the root README warning.
 - Upstream UI branding remains; the store manifest is branded “Boond”.
 - Bookmark thumbnails still use Raindrop’s `rdl.ink` image worker; see `PRIVACY.md`.
+
 
 
 

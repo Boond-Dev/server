@@ -1,3 +1,4 @@
+import { environment } from '~target'
 import { APP_BASE_URL } from '~data/constants/app'
 
 export default {
