@@ -764,3 +764,4 @@ IDOR waivers are never allowed.
 The release is spec-complete only when SPEC §17's nine acceptance criteria each map to at least
 one green automated test in this chapter; any criterion resting on a manual check is named in
 the checklist with the person who performed it.
+| `TestDoneURIAllowedDesktopSchemes` / `TestBearerTokenCannotEscalate` | configured `rnio://` accepted, `javascript:`/`data:`/`file:`/`ftp:`/other hosts rejected; `GET /auth/jwt` and `POST /oauth/authorize` with a bearer token return 403 `session_required` |

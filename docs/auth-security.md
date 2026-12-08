@@ -293,6 +293,12 @@ The consent form POSTs to `/oauth/authorize` with `decision=approve|deny`, `clie
 that the client/redirect match the code request. Never accept an arbitrary redirect from
 the form.
 
+The POST (the grant) requires a **cookie session**; a bearer token is rejected with 403
+`session_required`. Otherwise a token holding only `user` scope could approve its own
+authorization request with `scope=*` and trade the code for an unrestricted token. The
+`GET` only renders the consent page, so it still accepts token auth, and the page shows
+the requested scopes rather than passing them through invisibly.
+
 PKCE: if `code_challenge` is present, require `S256`; store it; require a matching
 `code_verifier` at exchange. If absent, allow (public clients without PKCE still work).
 `state` is echoed but not required.
@@ -358,6 +364,12 @@ JWT:
 - `done_uri` allowlist: exact schemes `rnio`, `raindrop`, `rniomacsafari`, plus
   configured HTTPS app origins. Reject `javascript:`, `data:`, `file:`, credentials in
   URL, and non-allowlisted hosts.
+- `GET /auth/jwt` requires a **cookie session**. A bearer/API token is rejected with
+  403 `session_required`: the endpoint mints a login JWT that `POST /auth/jwt` trades
+  for a full session, so accepting a scoped token here would launder any API token
+  (even a read-only one) into complete account access.
+- The desktop schemes above are part of the default `BOOND_JWT_DONE_URIS`, so the
+  handoff works without extra configuration; setting the variable replaces the list.
 
 ## 10. CSRF
 

@@ -1,12 +1,15 @@
 package httpapi
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/boond-dev/server/internal/domain"
 )
 
 func TestDoneURIAllowedRejectsObfuscatedRedirects(t *testing.T) {
@@ -106,5 +109,50 @@ func TestCacheFileSetsSandboxCSP(t *testing.T) {
 	s.securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})).ServeHTTP(rec, req)
 	if rec.Header().Get("X-Frame-Options") != "DENY" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("missing security headers: %v", rec.Header())
+	}
+}
+
+func TestDoneURIAllowedDesktopSchemes(t *testing.T) {
+	s := testServer(t)
+	s.cfg.JWTDoneURIs = []string{"https://app.example.com", "rnio://account/jwt"}
+	if !s.doneURIAllowed("rnio://account/jwt") {
+		t.Fatal("rejected configured desktop deep link")
+	}
+	if !s.doneURIAllowed("rnio://account/jwt?token=abc") {
+		t.Fatal("rejected configured desktop deep link with query")
+	}
+	for _, raw := range []string{
+		"javascript:alert(1)", "data:text/html,x", "file:///etc/passwd",
+		"ftp://app.example.com/x", "rnio://evil.example/x", "https://evil.example/x",
+	} {
+		if s.doneURIAllowed(raw) {
+			t.Fatalf("accepted unsafe done_uri %q", raw)
+		}
+	}
+}
+
+// A scoped API token must not be able to turn itself into a full cookie session
+// (GET /auth/jwt mints a login JWT) nor approve its own OAuth grant.
+func TestBearerTokenCannotEscalate(t *testing.T) {
+	s := testServer(t)
+	u := &domain.User{ID: 7, Name: "test", Email: "test@example.com"}
+	bearer := func(method, target string) *http.Request {
+		r := httptest.NewRequest(method, target, strings.NewReader(""))
+		ctx := context.WithValue(r.Context(), userKey, u)
+		ctx = context.WithValue(ctx, scopeKey, []string{"read"})
+		ctx = context.WithValue(ctx, cookieKey, false)
+		return r.WithContext(ctx)
+	}
+
+	rec := httptest.NewRecorder()
+	s.jwtHandoff(rec, bearer(http.MethodGet, "/v1/auth/jwt?done_uri=/done"))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("bearer handoff status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	s.authorize(rec, bearer(http.MethodPost, "/v1/oauth/authorize"))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("bearer authorize status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

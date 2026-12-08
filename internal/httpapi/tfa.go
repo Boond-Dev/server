@@ -323,7 +323,11 @@ func recoveryHash(code string) string {
 }
 
 func (s *Server) jwtHandoff(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	// A browser session is required: this endpoint mints a single-use login JWT
+	// that POST /auth/jwt turns into a cookie session. Accepting a bearer token
+	// here would let any scoped API token (including a read-only one) escalate
+	// to full account access, because a GET needs no particular scope.
+	u, ok := s.requireSessionUser(w, r)
 	if !ok {
 		return
 	}
@@ -385,9 +389,9 @@ func (s *Server) doneURIAllowed(raw string) bool {
 		strings.ContainsAny(u.Path, "\r\n\t\\") {
 		return false
 	}
-	if u.Scheme != "https" && u.Scheme != "http" {
-		return false
-	}
+	// The scheme is not restricted to http(s) so the configured desktop deep
+	// links (rnio://, raindrop://, …) work; only exact scheme+host matches from
+	// JWTDoneURIs are accepted, which keeps javascript:, data: and file: out.
 	for _, allowed := range s.cfg.JWTDoneURIs {
 		a, err := url.Parse(allowed)
 		if err != nil || a.Scheme == "" || a.Host == "" {

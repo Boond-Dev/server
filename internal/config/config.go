@@ -105,19 +105,28 @@ func Load() (Config, error) {
 	}
 
 	cfg := Config{
-		Addr:                  env("BOOND_ADDR", ":8080"),
-		DatabaseURL:           env("BOOND_DATABASE_URL", "postgres://boond:boond@localhost:5432/boond?sslmode=disable"),
-		PublicURL:             public,
-		APIURL:                api,
-		AppURL:                app,
-		MediaURL:              media,
-		PageDomain:            env("BOOND_PUBLIC_PAGE_DOMAIN", public.Hostname()),
-		CookieName:            env("BOOND_COOKIE_NAME", "boond_session"),
-		CookieDomain:          os.Getenv("BOOND_COOKIE_DOMAIN"),
-		CookieSameSite:        env("BOOND_COOKIE_SAMESITE", "lax"),
-		SessionTTL:            envDuration("BOOND_SESSION_TTL", 30*24*time.Hour),
-		AllowedOrigins:        envList("BOOND_ALLOWED_ORIGINS", []string{public.Scheme + "://" + public.Host, api.Scheme + "://" + api.Host, app.Scheme + "://" + app.Host}),
-		JWTDoneURIs:           envList("BOOND_JWT_DONE_URIS", []string{app.Scheme + "://" + app.Host, public.Scheme + "://" + public.Host}),
+		Addr:           env("BOOND_ADDR", ":8080"),
+		DatabaseURL:    env("BOOND_DATABASE_URL", "postgres://boond:boond@localhost:5432/boond?sslmode=disable"),
+		PublicURL:      public,
+		APIURL:         api,
+		AppURL:         app,
+		MediaURL:       media,
+		PageDomain:     env("BOOND_PUBLIC_PAGE_DOMAIN", public.Hostname()),
+		CookieName:     env("BOOND_COOKIE_NAME", "boond_session"),
+		CookieDomain:   os.Getenv("BOOND_COOKIE_DOMAIN"),
+		CookieSameSite: env("BOOND_COOKIE_SAMESITE", "lax"),
+		SessionTTL:     envDuration("BOOND_SESSION_TTL", 30*24*time.Hour),
+		AllowedOrigins: envList("BOOND_ALLOWED_ORIGINS", []string{public.Scheme + "://" + public.Host, api.Scheme + "://" + api.Host, app.Scheme + "://" + app.Host}),
+		JWTDoneURIs: envList("BOOND_JWT_DONE_URIS", []string{
+			app.Scheme + "://" + app.Host,
+			public.Scheme + "://" + public.Host,
+			// Desktop deep links (the Raindrop-derived desktop client registers
+			// these schemes). Without them the documented handoff flow cannot
+			// redirect back into the app.
+			"rnio://account/jwt",
+			"raindrop://account/jwt",
+			"rniomacsafari://account/jwt",
+		}),
 		SignupMode:            env("BOOND_SIGNUP", "closed"),
 		SignupInviteCode:      os.Getenv("BOOND_SIGNUP_INVITE_CODE"),
 		TrustedProxies:        envList("BOOND_TRUSTED_PROXIES", nil),

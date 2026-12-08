@@ -237,7 +237,19 @@ func (s *Server) oauthConnections(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	// Granting access (POST) must come from a real browser session. With bearer
+	// auth a token holding only `user` scope could POST decision=allow with any
+	// scope it likes, including `*`, and trade it for an unrestricted token.
+	// The GET only renders the consent screen, so readonly/token access is fine.
+	var (
+		u  *domain.User
+		ok bool
+	)
+	if r.Method == http.MethodPost {
+		u, ok = s.requireSessionUser(w, r)
+	} else {
+		u, ok = s.requireUser(w, r)
+	}
 	if !ok {
 		return
 	}
@@ -270,6 +282,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		s.authorizeError(w, r, "invalid_request", "redirect_uri is not registered")
 		return
 	}
+	requested := normalizeScopes(splitScope(q.Get("scope")))
 	if r.Method == http.MethodPost {
 		decision := q.Get("decision")
 		if decision == "" {
@@ -283,12 +296,11 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 			s.authorizeError(w, r, "invalid_request", "only S256 PKCE is supported")
 			return
 		}
-		scope := normalizeScopes(splitScope(q.Get("scope")))
-		if len(scope) == 0 {
+		if len(requested) == 0 {
 			s.authorizeError(w, r, "invalid_scope", "no valid scopes requested")
 			return
 		}
-		code, err := s.store.CreateAuthCode(r.Context(), client.ID, u.ID, redirect, scope,
+		code, err := s.store.CreateAuthCode(r.Context(), client.ID, u.ID, redirect, requested,
 			q.Get("code_challenge"), q.Get("code_challenge_method"))
 		if err != nil {
 			s.authorizeError(w, r, "server_error", "could not create code")
@@ -303,7 +315,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	if acceptsJSON(r) {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"result": true, "client": publicClient(client), "scopes": normalizeScopes(splitScope(q.Get("scope"))),
+			"result": true, "client": publicClient(client), "scopes": requested,
 			"redirect_uri": redirect, "state": q.Get("state"), "user": u.Name,
 		})
 		return
@@ -311,9 +323,14 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+	granted := strings.Join(requested, ", ")
+	if granted == "" {
+		granted = "account access"
+	}
 	_, _ = fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>Authorize %s</title>
 <body style="font-family:system-ui;max-width:34rem;margin:4rem auto">
 <h1>Authorize %s</h1><p><strong>%s</strong> wants access to your Boond account.</p>
+<p>Requested scope: <code>%s</code></p>
 <form method="post" action="/v1/oauth/authorize">
 <input type="hidden" name="client_id" value="%s"><input type="hidden" name="redirect_uri" value="%s">
 <input type="hidden" name="response_type" value="code"><input type="hidden" name="state" value="%s">
@@ -321,6 +338,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 <input type="hidden" name="code_challenge_method" value="%s">
 <button name="decision" value="allow">Allow</button> <button name="decision" value="deny">Deny</button>
 </form></body>`, html.EscapeString(client.Name), html.EscapeString(client.Name), html.EscapeString(u.FullName),
+		html.EscapeString(granted),
 		html.EscapeString(client.ID), html.EscapeString(redirect), html.EscapeString(q.Get("state")),
 		html.EscapeString(q.Get("scope")), html.EscapeString(q.Get("code_challenge")),
 		html.EscapeString(q.Get("code_challenge_method")))
