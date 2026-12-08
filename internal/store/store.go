@@ -131,9 +131,35 @@ func (s *Store) InTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	if err != nil {
 		return err
 	}
+	// A panic inside fn would otherwise leave the transaction and its pooled
+	// connection dangling until the process exits.
+	deferred := false
+	defer func() {
+		if !deferred {
+			_ = tx.Rollback(context.WithoutCancel(ctx))
+		}
+	}()
 	if err := fn(tx); err != nil {
-		_ = tx.Rollback(ctx)
+		_ = tx.Rollback(context.WithoutCancel(ctx))
 		return err
 	}
+	deferred = true
 	return tx.Commit(ctx)
+}
+
+// pageOffset converts a page/perpage pair into a safe SQL OFFSET. Callers take
+// page straight from a query string (strconv.Atoi returns the clamped maximum on
+// range errors), so page*perpage can overflow into a negative OFFSET.
+func pageOffset(page, perpage int) int {
+	if page < 0 {
+		page = 0
+	}
+	if perpage <= 0 {
+		perpage = 1
+	}
+	const maxOffset = 1 << 40
+	if page > maxOffset/perpage {
+		return maxOffset
+	}
+	return page * perpage
 }

@@ -57,9 +57,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.loginFailure(w, r, req.Redirect, "Email and password are required", true)
 		return
 	}
-	loginKey := strings.ToLower(req.Email)
+	// Rate limit keys are built from user input; hash it so a very long or very
+	// unusual address cannot create large, long-lived limiter entries.
+	loginKey := hashedRateKey("login:account:", strings.ToLower(req.Email))
 	if !s.limit(r, "login:ip:"+s.clientIP(r), 20, 15*time.Minute) ||
-		!s.limit(r, "login:account:"+loginKey, 10, 15*time.Minute) {
+		!s.limit(r, loginKey, 10, 15*time.Minute) {
 		s.fail(w, r, domain.NewError(http.StatusTooManyRequests, "rate_limit", "too many login attempts"))
 		return
 	}

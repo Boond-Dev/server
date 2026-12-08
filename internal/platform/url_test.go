@@ -1,6 +1,10 @@
 package platform
 
-import "testing"
+import (
+	"net/url"
+	"strings"
+	"testing"
+)
 
 func TestNormalizeURLCollides(t *testing.T) {
 	a, err := NormalizeURL("http://www.Example.com/a/?utm_source=x#frag")
@@ -45,6 +49,24 @@ func TestSlugify(t *testing.T) {
 	for in, want := range cases {
 		if got := Slugify(in); got != want {
 			t.Errorf("Slugify(%q)=%q want %q", in, got, want)
+		}
+	}
+}
+
+func TestNormalizeURLKeepsIPv6Brackets(t *testing.T) {
+	for _, raw := range []string{"https://[::1]/x", "http://[2001:db8::1]:8080/x", "https://[::1]:443/"} {
+		norm, err := NormalizeURL(raw)
+		if err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+		if _, err := url.Parse(norm.Link); err != nil {
+			t.Fatalf("%s produced unparseable link %q: %v", raw, norm.Link, err)
+		}
+		if _, err := url.Parse(norm.DuplicateKey); err != nil {
+			t.Fatalf("%s produced unparseable key %q: %v", raw, norm.DuplicateKey, err)
+		}
+		if !strings.Contains(norm.Link, "[") || !strings.Contains(norm.Link, "]") {
+			t.Fatalf("%s lost IPv6 brackets: %q", raw, norm.Link)
 		}
 	}
 }

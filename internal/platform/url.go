@@ -2,6 +2,7 @@ package platform
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"sort"
 	"strings"
@@ -47,10 +48,20 @@ func NormalizeURL(raw string) (NormalizedURL, error) {
 	if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
 		port = ""
 	}
-	if port != "" {
-		u.Host = host + ":" + port
-	} else {
-		u.Host = host
+	// Rebuild the host without the "www." prefix, keeping IPv6 brackets: an
+	// unbracketed "https://::1/" no longer parses, and callers that ignored the
+	// parse error then dereferenced a nil *url.URL.
+	hostForURL := host
+	if strings.Contains(hostForURL, "%") {
+		hostForURL = strings.Replace(hostForURL, "%", "%25", 1)
+	}
+	switch {
+	case port != "":
+		u.Host = net.JoinHostPort(hostForURL, port)
+	case strings.Contains(hostForURL, ":"):
+		u.Host = "[" + hostForURL + "]"
+	default:
+		u.Host = hostForURL
 	}
 	// Keep the original path/query for display; normalize only the duplicate key.
 	display := *u

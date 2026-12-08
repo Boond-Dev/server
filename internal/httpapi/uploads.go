@@ -493,7 +493,12 @@ func sanitizeFilename(name string) string {
 	}
 	out := strings.Trim(b.String(), ".")
 	if len(out) > 120 {
+		// A crafted extension can be longer than the whole limit, which used to
+		// make the slice bound negative and panic the request.
 		ext := filepath.Ext(out)
+		if len(ext) >= 120 {
+			return out[:120]
+		}
 		out = out[:120-len(ext)] + ext
 	}
 	return out

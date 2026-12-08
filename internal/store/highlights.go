@@ -54,7 +54,7 @@ func (s *Store) ListHighlights(ctx context.Context, userID, collectionID int64, 
 		return nil, 0, err
 	}
 	limit := addArg(&args, perpage)
-	offset := addArg(&args, page*perpage)
+	offset := addArg(&args, pageOffset(page, perpage))
 	rows, err := s.DB.Query(ctx, `SELECT h.id, h.text, h.note, h.color, h.position,
 		h.created_at, h.updated_at, r.id, r.title, r.link FROM highlights h
 		JOIN raindrops r ON r.id=h.raindrop_id WHERE `+where+`

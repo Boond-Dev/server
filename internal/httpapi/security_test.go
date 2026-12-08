@@ -215,3 +215,24 @@ func TestMatchTOTPStepIsStableAcrossSkew(t *testing.T) {
 		t.Fatal("stale code still matched")
 	}
 }
+
+func TestSanitizeFilenameHandlesLongExtensions(t *testing.T) {
+	long := "bookmarks." + strings.Repeat("x", 400)
+	got := sanitizeFilename(long)
+	if len(got) == 0 || len(got) > 120 {
+		t.Fatalf("sanitizeFilename produced %d bytes: %q", len(got), got)
+	}
+	if got := sanitizeFilename("../../etc/passwd"); got != "passwd" {
+		t.Fatalf("sanitizeFilename kept path components: %q", got)
+	}
+}
+
+func TestHashedRateKeyIsBounded(t *testing.T) {
+	huge := strings.Repeat("a", 1<<20)
+	if got := hashedRateKey("login:account:", huge); len(got) != len("login:account:")+32 {
+		t.Fatalf("rate key length=%d", len(got))
+	}
+	if hashedRateKey("p:", "a") == hashedRateKey("p:", "b") {
+		t.Fatal("rate key does not distinguish values")
+	}
+}

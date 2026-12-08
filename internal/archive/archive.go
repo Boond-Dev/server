@@ -41,7 +41,10 @@ func Fetch(ctx context.Context, raw string, maxBytes int64, timeout time.Duratio
 	if err != nil {
 		return nil, "", ErrInvalidOrigin
 	}
-	u, _ := url.Parse(norm.Link)
+	u, err := url.Parse(norm.Link)
+	if err != nil || u == nil {
+		return nil, "", ErrInvalidOrigin
+	}
 	if !publicHost(u.Hostname()) {
 		return nil, "", ErrInvalidOrigin
 	}
@@ -109,7 +112,10 @@ func Capture(ctx context.Context, raw string, opts Options) ([]byte, error) {
 	if err != nil {
 		return nil, ErrInvalidOrigin
 	}
-	u, _ := url.Parse(norm.Link)
+	u, err := url.Parse(norm.Link)
+	if err != nil || u == nil {
+		return nil, ErrInvalidOrigin
+	}
 	if !publicHost(u.Hostname()) {
 		return nil, ErrInvalidOrigin
 	}

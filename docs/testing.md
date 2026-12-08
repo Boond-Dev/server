@@ -772,3 +772,7 @@ the checklist with the person who performed it.
 | `TestLooksLikeBackupManifest` | the plain export `manifest.json` (`{"count":N}`) is not treated as a backup |
 | `TestIntegrationBackupIncludesTrash` | a bookmark moved to Trash still appears in the generated `backup.json` |
 | `TestMatchTOTPStepIsStableAcrossSkew` | a code from step X reports step X at X and at X+1 (so the replay is rejected) and no longer matches beyond the skew window |
+| `TestNormalizeURLKeepsIPv6Brackets` | `[::1]` and `[2001:db8::1]:8080` keep brackets and re-parse cleanly |
+| `TestSanitizeFilenameHandlesLongExtensions` | 400-byte extension cannot panic the slice; path components stripped |
+| `TestHashedRateKeyIsBounded` | limiter keys are fixed size for megabyte input and still distinguish values |
+| `TestPageOffsetDoesNotOverflow` | `MaxInt` page never yields a negative OFFSET |

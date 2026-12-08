@@ -19,7 +19,7 @@ func (s *Server) forgotPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Email = strings.TrimSpace(req.Email)
-	if !s.limit(r, "forgot-account:"+strings.ToLower(req.Email), 3, time.Hour) {
+	if !s.limit(r, hashedRateKey("forgot-account:", strings.ToLower(req.Email)), 3, time.Hour) {
 		s.fail(w, r, domain.NewError(http.StatusTooManyRequests, "rate_limit", "too many reset requests"))
 		return
 	}

@@ -472,6 +472,11 @@ func (s *Server) listSelectedRaindrops(r *http.Request, userID, collectionID int
 		}
 	}
 	total := len(out)
+	// Clamp the page before multiplying: a huge page value overflows int and
+	// yields a negative slice bound, which panics.
+	if maxPage := total / perpage; page > maxPage {
+		page = maxPage
+	}
 	start := page * perpage
 	if start > total {
 		start = total

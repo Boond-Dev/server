@@ -232,7 +232,7 @@ func (s *Store) PublicItems(ctx context.Context, data *PublicCollectionData, pag
 		return err
 	}
 	limit := addArg(&args, perpage)
-	offset := addArg(&args, page*perpage)
+	offset := addArg(&args, pageOffset(page, perpage))
 	rows, err := s.DB.Query(ctx, `SELECT r.id, r.title, r.excerpt, r.link, r.domain, r.type,
 		coalesce(r.cover,''), r.media, r.broken, r.created_at FROM raindrops r
 		WHERE `+numbered+` ORDER BY `+orderClause(sort)+` LIMIT `+limit+` OFFSET `+offset, args...)

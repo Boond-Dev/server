@@ -115,6 +115,11 @@ func (l *Local) Delete(key string) error {
 }
 
 func (l *Local) Exists(key string) bool {
-	_, _, err := l.Open(key)
-	return err == nil
+	f, _, err := l.Open(key)
+	if err != nil {
+		return false
+	}
+	// Open returns a file handle; leaking it here exhausted fds under load.
+	_ = f.Close()
+	return true
 }

@@ -3,6 +3,8 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -581,6 +583,14 @@ func (l *limiter) allowN(key string, limit int, duration time.Duration, now time
 
 func (s *Server) limit(r *http.Request, key string, limit int, window time.Duration) bool {
 	return s.limiter.allowN(key, limit, window, time.Now())
+}
+
+// hashedRateKey builds a limiter key from user-supplied text. The raw value can
+// be arbitrarily long (a multi-megabyte "email"), and limiter entries live for
+// the whole window, so only a fixed-size digest is kept.
+func hashedRateKey(prefix, value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return prefix + hex.EncodeToString(sum[:16])
 }
 
 func (s *Server) clientIP(r *http.Request) string {

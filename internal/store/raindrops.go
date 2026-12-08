@@ -95,7 +95,7 @@ func (s *Store) ListRaindrops(ctx context.Context, userID, collectionID int64, s
 	}
 	order := rankPrefix + orderClause(sort)
 	limit := addArg(&args, perpage)
-	offset := addArg(&args, page*perpage)
+	offset := addArg(&args, pageOffset(page, perpage))
 	sql := `SELECT ` + raindropColumns + ` FROM raindrops r JOIN users cu ON cu.id=r.creator_id
 		WHERE ` + whereSQL + ` ORDER BY ` + order + ` LIMIT ` + limit + ` OFFSET ` + offset
 	rows, err := s.DB.Query(ctx, sql, args...)
