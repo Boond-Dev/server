@@ -433,21 +433,34 @@ func (s *Store) RefreshStats(ctx context.Context, userID int64) error {
 	return err
 }
 
+// Stats returns the cached counters. Mutations refresh user_stats, so a GET must
+// not write: the first call for a user seeds the row and later calls only read.
 func (s *Store) Stats(ctx context.Context, userID int64) (domain.Stats, error) {
-	if err := s.RefreshStats(ctx, userID); err != nil {
-		return domain.Stats{}, err
-	}
 	var st domain.Stats
 	st.Result = true
-	var all, unsorted, trash, duplicates, broken int
-	var changed time.Time
-	if err := s.DB.QueryRow(ctx, `SELECT all_count, unsorted_count, trash_count, duplicates_count, broken_count, changed_at
-		FROM user_stats WHERE user_id=$1`, userID).Scan(&all, &unsorted, &trash, &duplicates, &broken, &changed); err != nil {
+	read := func() error {
+		var all, unsorted, trash, duplicates, broken int
+		var changed time.Time
+		if err := s.DB.QueryRow(ctx, `SELECT all_count, unsorted_count, trash_count,
+			duplicates_count, broken_count, changed_at
+			FROM user_stats WHERE user_id=$1`, userID).Scan(&all, &unsorted, &trash, &duplicates, &broken, &changed); err != nil {
+			return err
+		}
+		st.Items = []domain.StatsItem{{ID: 0, Count: all}, {ID: -1, Count: unsorted}, {ID: -99, Count: trash}}
+		st.Meta = domain.StatsMeta{Pro: true, ID: userID, ChangedBookmarks: domain.NewTime(changed),
+			Duplicates: domain.StatsItem{ID: 0, Count: duplicates}, Broken: domain.StatsItem{ID: 0, Count: broken}}
+		return nil
+	}
+	err := read()
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err := s.RefreshStats(ctx, userID); err != nil {
+			return st, err
+		}
+		err = read()
+	}
+	if err != nil {
 		return st, err
 	}
-	st.Items = []domain.StatsItem{{ID: 0, Count: all}, {ID: -1, Count: unsorted}, {ID: -99, Count: trash}}
-	st.Meta = domain.StatsMeta{Pro: true, ID: userID, ChangedBookmarks: domain.NewTime(changed),
-		Duplicates: domain.StatsItem{ID: 0, Count: duplicates}, Broken: domain.StatsItem{ID: 0, Count: broken}}
 	return st, nil
 }
 

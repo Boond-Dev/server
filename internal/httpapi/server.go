@@ -56,6 +56,9 @@ type Server struct {
 	archiveOnce  sync.Once
 	archiveMu    sync.Mutex
 	archiveUsers map[int64]int
+	// last_session_touch throttles the per-request last_seen_at write.
+	touchMu   sync.Mutex
+	touchedAt map[string]time.Time
 }
 
 type limiter struct {
@@ -477,13 +480,39 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			viaCookie = true
 			if u, err := s.store.GetUserBySessionHash(r.Context(), auth.HashToken(c.Value)); err == nil {
 				user = u
-				s.store.TouchSession(r.Context(), c.Value)
+				if s.shouldTouchSession(c.Value) {
+					s.store.TouchSession(r.Context(), c.Value)
+				}
 			}
 		}
 		ctx := context.WithValue(r.Context(), userKey, user)
 		ctx = context.WithValue(ctx, cookieKey, viaCookie)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// shouldTouchSession reports whether last_seen_at should be written for this
+// session. The UPDATE is already guarded in SQL, but it still costs a round trip
+// on every authenticated request, so it is throttled in-process too.
+func (s *Server) shouldTouchSession(sessionHash string) bool {
+	now := time.Now()
+	s.touchMu.Lock()
+	defer s.touchMu.Unlock()
+	if s.touchedAt == nil {
+		s.touchedAt = make(map[string]time.Time)
+	}
+	if len(s.touchedAt) > 20000 {
+		for key, seen := range s.touchedAt {
+			if now.Sub(seen) > 10*time.Minute {
+				delete(s.touchedAt, key)
+			}
+		}
+	}
+	if last, ok := s.touchedAt[sessionHash]; ok && now.Sub(last) < time.Minute {
+		return false
+	}
+	s.touchedAt[sessionHash] = now
+	return true
 }
 
 func (s *Server) csrf(next http.Handler) http.Handler {
