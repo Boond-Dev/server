@@ -90,6 +90,9 @@ func (s *Store) ListRaindrops(ctx context.Context, userID, collectionID int64, s
 	}
 	rankPrefix := ""
 	if search != "" && (sort == "score" || sort == "") {
+		// websearch_to_tsquery is immutable, so the GIN index on search_vector can
+		// serve the @@ filter and the ranking (a tsquery built at runtime from a
+		// parameter forces a sequential scan).
 		rankArg := addArg(&args, search)
 		rankPrefix = fmt.Sprintf("ts_rank(r.search_vector, websearch_to_tsquery('simple', %s)) DESC, ", rankArg)
 	}

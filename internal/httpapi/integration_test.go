@@ -1523,3 +1523,47 @@ func TestIntegrationListBatchesTagsAndHighlights(t *testing.T) {
 		}
 	}
 }
+
+func TestIntegrationSearchMatchesPartialAndFullWords(t *testing.T) {
+	ts, _ := integrationServer(t)
+	c := newClient(t, ts.URL)
+	c.do("POST", "/v1/auth/email/signup", map[string]any{
+		"name": "searcher", "email": "search@example.com", "password": "password123",
+	}, http.StatusOK)
+	c.do("POST", "/v1/auth/email/login", map[string]any{
+		"email": "search@example.com", "password": "password123",
+	}, http.StatusOK)
+	col := c.do("POST", "/v1/collection", map[string]any{"title": "Search"}, http.StatusOK)
+	cid := int64(col["item"].(map[string]any)["_id"].(float64))
+
+	for _, item := range []map[string]any{
+		{"link": "https://en.wikipedia.org/wiki/Go", "title": "Go programming language", "collectionId": cid},
+		{"link": "https://example.com/cooking", "title": "Cooking recipes", "excerpt": "wikipedia style notes", "collectionId": cid},
+		{"link": "https://example.com/unrelated", "title": "Unrelated", "collectionId": cid},
+	} {
+		c.do("POST", "/v1/raindrop", item, http.StatusOK)
+	}
+
+	count := func(query string) int {
+		res := c.do("GET", fmt.Sprintf("/v1/raindrops/%d?search=%s&perpage=50", cid, url.QueryEscape(query)), nil, http.StatusOK)
+		return int(res["count"].(float64))
+	}
+	// Full word through the tsvector index.
+	if got := count("wikipedia"); got != 2 {
+		t.Fatalf("full word count=%d", got)
+	}
+	// Partial word still matches (substring fallback).
+	if got := count("wikipedia.org"); got != 1 {
+		t.Fatalf("partial link count=%d", got)
+	}
+	if got := count("programm"); got != 1 {
+		t.Fatalf("partial word count=%d", got)
+	}
+	// LIKE wildcards in user input are matched literally, not as patterns.
+	if got := count("%"); got != 0 {
+		t.Fatalf("wildcard input matched %d rows", got)
+	}
+	if got := count("unrelated"); got != 1 {
+		t.Fatalf("exact title count=%d", got)
+	}
+}

@@ -17,6 +17,12 @@ func addArg(args *[]any, v any) string {
 
 var placeholderRe = regexp.MustCompile(`\$(\d+)`)
 
+// likeEscaper escapes the wildcards of a LIKE pattern so user input is matched
+// literally (the pattern always uses ESCAPE '\').
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func escapeLike(s string) string { return likeEscaper.Replace(s) }
+
 // numberPlaceholders converts the ? placeholders emitted by buildSearch into
 // positional $N placeholders that follow the placeholders already present.
 func numberPlaceholders(sql string, args []any) (string, []any) {
@@ -142,9 +148,16 @@ func buildSearch(raw string) (string, []any, error) {
 			clause = c
 			a = append(a, v...)
 		default:
-			clause = `(r.title ILIKE ? OR r.excerpt ILIKE ? OR r.note ILIKE ? OR r.link ILIKE ?)`
-			p := "%" + term + "%"
-			a = append(a, p, p, p, p)
+			// A word searches the full-text index first (which the GIN index on
+			// r.search_vector can serve) and falls back to a substring match so
+			// partial words ("wikipedia" -> "en.wikipedia.org/x") still hit.
+			// The previous leading-wildcard ILIKE across four columns could never
+			// use an index and scanned every row of the collection.
+			like := "%" + escapeLike(term) + "%"
+			clause = `(r.search_vector @@ websearch_to_tsquery('simple', ?) OR r.title ILIKE ? ESCAPE '\' OR ` +
+				`r.excerpt ILIKE ? ESCAPE '\' OR r.note ILIKE ? ESCAPE '\' OR ` +
+				`r.link ILIKE ? ESCAPE '\' OR r.domain ILIKE ? ESCAPE '\')`
+			a = append(a, term, like, like, like, like, like)
 		}
 		if negate {
 			clause = "NOT (" + clause + ")"

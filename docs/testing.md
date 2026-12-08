@@ -786,3 +786,4 @@ the checklist with the person who performed it.
 | `TestIntegrationBackupRestoreKeepsRichFields` | a backup of an item with type/media/reminder/order/tags restores all of them, and a tampered backup.json is rejected |
 | `TestVerifyBackupChecksum` / `TestParseBackupJSONRestoresRichFields` | sha256 checksum round trip (tamper detected, checksums optional) and rich fields survive parsing |
 | `TestIntegrationListBatchesTagsAndHighlights` | every row of a page carries the same tags/highlights as `GET /raindrop/{id}` (batched loaders, no N+1) |
+| `TestIntegrationSearchMatchesPartialAndFullWords` | full word hits the tsvector index, partial word/link still match, and `%` is treated literally |
