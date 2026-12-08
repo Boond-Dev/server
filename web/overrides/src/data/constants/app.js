@@ -10,7 +10,7 @@ const SELF_HOSTED_APP = (process.env.BOOND_APP_URL || BOOND_RUNTIME.appUrl || BO
 export const
 	APP_BASE_URL 		= SELF_HOSTED_APP || `https://${APP_DOMAIN}`,
 	PUBLIC_PAGE_BASE	= (process.env.BOOND_PUBLIC_PAGE_BASE || BOOND_RUNTIME.publicPageBase || BOOND_ORIGIN || '').replace(/\/+$/, ''),
-	WORKERS_BASE_URL	= 'https://rdl.ink',
+	WORKERS_BASE_URL	= (BOOND_RUNTIME.renderBase || 'https://rdl.ink').replace(/\/+$/, ''),
 	LEGACY_WORKERS_BASE_URL=`https://stella.${APP_DOMAIN}`
 
 export const
@@ -20,7 +20,10 @@ export const
 	API_ENDPOINT_URL 	= `${SELF_HOSTED_API || (process.env.NODE_ENV == 'production' || RAINDROP_ENVIRONMENT == 'react-native' ? 'https://api.raindrop.io' : 'http://localhost:3000')}/v1/`,
 	API_RETRIES 		= 3,
 	API_TIMEOUT 		= 30000,
-	FAVICON_URL 		= `${WORKERS_BASE_URL}/favicon`,
-	RENDER_URL 			= `${WORKERS_BASE_URL}/render`,
-	PREVIEW_URL			= 'https://preview.systems',
-	BETA_AI_URL			= process.env.NODE_ENV == 'production' ? 'https://beta-ai.raindrop.io/ai' : 'http://localhost:5173/ai'
+	// Favicons come from the Boond server's own proxy (/favicon/{domain}) instead
+	// of Raindrop's rdl.ink worker; keep the old worker only when no server origin
+	// is known.
+	FAVICON_URL 		= (SELF_HOSTED_API ? `${SELF_HOSTED_API}/favicon` : `${WORKERS_BASE_URL}/favicon`),
+	RENDER_URL 			= (BOOND_RUNTIME.renderUrl || `${WORKERS_BASE_URL}/render`),
+	PREVIEW_URL			= (BOOND_RUNTIME.previewUrl || 'https://preview.systems'),
+	BETA_AI_URL			= process.env.NODE_ENV == 'production' ? (BOOND_RUNTIME.aiUrl || 'https://beta-ai.raindrop.io/ai') : 'http://localhost:5173/ai'

@@ -25,7 +25,7 @@ module.exports = ({ vendor, production=false }, l) => {
 
 		name:			'Boond'+(!production?' (Dev)':''),
 		description:	'__MSG_appDesc__',
-		homepage_url:	'https://app.raindrop.io',
+		homepage_url:	'https://github.com/boond-dev/server',
 		author:			'Mussabekov Rustem',
 		short_name:		'Boond',
 		default_locale:	'en',
@@ -102,8 +102,9 @@ module.exports = ({ vendor, production=false }, l) => {
 		host_permissions: [
 			...(!production ? ['http://localhost:3000/*'] : []),
 
-			//fix firefox cookie protection
-			...(vendor == 'firefox' ? ['*://api.raindrop.io/*'] : []),
+			// The user's own server origin is granted at setup time
+			// (welcome/logic.js and the server settings page request
+			// *://<host>/*), so no Raindrop host permission is needed here.
 		],
 
 		optional_host_permissions: [

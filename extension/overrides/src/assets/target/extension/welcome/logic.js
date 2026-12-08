@@ -135,8 +135,30 @@ function initServerSetup() {
     })
 }
 
+// The sign-up button must target the user's own server; the upstream page pointed
+// it at app.raindrop.io, which is not part of a self-hosted deployment.
+function initSignupLink() {
+    const link = document.querySelector('#welcome-signup')
+    if (!link)
+        return
+    const server = localStorage.getItem('boond_server_url')
+    if (!server) {
+        // No server configured yet: send the user to the setup form above.
+        link.addEventListener('click', e=>{
+            e.preventDefault()
+            document.querySelector('#server-setup')?.scrollIntoView({ behavior: 'smooth' })
+            document.querySelector('#server-url')?.focus()
+        })
+        return
+    }
+    link.href = server.replace(/\/+$/, '') + '/account/signup'
+    link.target = '_blank'
+    link.rel = 'noopener'
+}
+
 window.onload = ()=>{
     initServerSetup()
+    initSignupLink()
 
     //browser detection
     document.documentElement.classList.add(detectSystem())

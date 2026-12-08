@@ -4,9 +4,21 @@ import {
 	API_ENDPOINT_URL,
 	APP_BASE_URL,
 	API_RETRIES,
-	API_TIMEOUT
+	API_TIMEOUT,
+	resolveBoondOrigin
 } from '../constants/app'
 import ApiError from './error'
+
+// The configured server is resolved once per context. Service workers cannot read
+// localStorage, so falling back to API_ENDPOINT_URL there pointed the background
+// at Raindrop's API.
+let baseOrigin = ''
+function* origin() {
+	if (baseOrigin)
+		return baseOrigin
+	baseOrigin = yield call(resolveBoondOrigin)
+	return baseOrigin
+}
 
 function* get(url, overrideOptions={}) {
 	const res = yield req(url, overrideOptions, API_RETRIES)
@@ -100,10 +112,12 @@ function* del(url, data={}, options={}) {
 }
 
 function* req(url, options={}, retries=0) {
-	var finalURL = API_ENDPOINT_URL + url
+	const server = yield call(origin)
+
+	var finalURL = (server ? server + '/v1/' : API_ENDPOINT_URL) + url
 
 	if (url.indexOf('/') == 0)
-		finalURL = APP_BASE_URL + url
+		finalURL = (server || APP_BASE_URL) + url
 	else if (url.indexOf('http') == 0)
 		finalURL = url
 
@@ -221,5 +235,8 @@ export default {
 	_put: convertGeneratorToPromise(put),
 	_post: convertGeneratorToPromise(post),
 	_del: convertGeneratorToPromise(del),
-	_upload: convertGeneratorToPromise(upload)
+	_upload: convertGeneratorToPromise(upload),
+
+	// Drops the memoised server origin; called when the configured URL changes.
+	resetBaseOrigin: ()=>{ baseOrigin = '' }
 }

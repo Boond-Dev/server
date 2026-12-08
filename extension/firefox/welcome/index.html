@@ -287,15 +287,10 @@
                 <div class="spacer"></div>
         
                 <div class="buttons">
-                    <a href="https://api.raindrop.io/v1/auth/google" class="button size-large variant-primary">
-                        <svg class="icon" style="fill: #FF3B30;"><use xlink:href="#icon-google"></use></svg> Continue with Google
-                    </a>
-        
-                    <a href="https://api.raindrop.io/v1/auth/apple" class="button size-large variant-primary">
-                        <svg class="icon"><use xlink:href="#icon-apple"></use></svg> Continue with Apple
-                    </a>
-        
-                    <a href="https://app.raindrop.io/account/signup" class="button size-large variant-secondary">
+                    <!-- A self-hosted server signs in with email/username; the
+                         Raindrop-hosted Google/Apple endpoints do not exist. The
+                         link is pointed at the configured server by logic.js. -->
+                    <a href="#" id="welcome-signup" class="button size-large variant-secondary">
                         Email or Username
                     </a>
                 </div>

@@ -107,8 +107,10 @@ const onMessage = debounce(
 function onStorageChanged(changes, area) {
     // The welcome page stores the server URL after the background starts. Reload
     // the saved-link map once that happens, otherwise the badge stays empty.
-    if (area === 'local' && changes && changes.boond_server_url)
+    if (area === 'local' && changes && changes.boond_server_url) {
+        Api.resetBaseOrigin?.()
         reload()
+    }
 }
 
 export default function () {
