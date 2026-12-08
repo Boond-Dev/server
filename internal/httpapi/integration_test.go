@@ -1233,3 +1233,81 @@ func TestIntegrationBackupIncludesTrash(t *testing.T) {
 		t.Fatalf("trashed bookmark missing from backup: %s", manifest)
 	}
 }
+
+func TestIntegrationHighlightsAreScopedToTheirAuthor(t *testing.T) {
+	ts, st := integrationServer(t)
+	hash, _ := auth.HashPassword("password123")
+	owner, err := st.CreateUser(context.Background(), "hlowner", "hlowner@example.com", "Owner", hash, 100<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(context.Background(), `UPDATE users SET email_confirmed=TRUE WHERE id=$1`, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateUser(context.Background(), "hlviewer", "hlviewer@example.com", "Viewer", hash, 100<<20); err != nil {
+		t.Fatal(err)
+	}
+	ownerClient := newClient(t, ts.URL)
+	ownerClient.do("POST", "/v1/auth/email/login", map[string]any{"email": "hlowner", "password": "password123"}, http.StatusOK)
+	viewerClient := newClient(t, ts.URL)
+	viewerClient.do("POST", "/v1/auth/email/login", map[string]any{"email": "hlviewer", "password": "password123"}, http.StatusOK)
+
+	col := ownerClient.do("POST", "/v1/collection", map[string]any{"title": "Notes"}, http.StatusOK)
+	cid := int64(col["item"].(map[string]any)["_id"].(float64))
+	drop := ownerClient.do("POST", "/v1/raindrop", map[string]any{
+		"link": "https://example.com/annotated", "title": "Annotated", "collectionId": cid,
+		"highlights": []map[string]any{{"text": "private note", "note": "owner only"}},
+	}, http.StatusOK)
+	rid := int64(drop["item"].(map[string]any)["_id"].(float64))
+	ownerView := ownerClient.do("GET", fmt.Sprintf("/v1/raindrop/%d", rid), nil, http.StatusOK)
+	highlights := ownerView["item"].(map[string]any)["highlights"].([]any)
+	if len(highlights) != 1 {
+		t.Fatalf("owner highlights=%+v", highlights)
+	}
+	hid := highlights[0].(map[string]any)["_id"].(string)
+
+	invite := ownerClient.do("POST", fmt.Sprintf("/v1/collection/%d/sharing", cid), map[string]any{"role": "viewer"}, http.StatusOK)
+	link := invite["link"].(string)
+	viewerClient.do("GET", "/v1/collaborators/join?token="+url.QueryEscape(link[strings.LastIndex(link, "/")+1:]), nil, http.StatusOK)
+
+	viewerView := viewerClient.do("GET", fmt.Sprintf("/v1/raindrop/%d", rid), nil, http.StatusOK)
+	if got := viewerView["item"].(map[string]any)["highlights"].([]any); len(got) != 0 {
+		t.Fatalf("collaborator saw someone else's highlights: %+v", got)
+	}
+
+	// A collaborator must not be able to update or delete another author's
+	// highlight by id, even though they can write to the collection.
+	viewerClient.status("PUT", fmt.Sprintf("/v1/raindrop/%d", rid), map[string]any{
+		"highlights": []map[string]any{{"_id": hid, "text": ""}},
+	})
+	after := ownerClient.do("GET", fmt.Sprintf("/v1/raindrop/%d", rid), nil, http.StatusOK)
+	if got := after["item"].(map[string]any)["highlights"].([]any); len(got) != 1 {
+		t.Fatalf("collaborator deleted another author's highlight: %+v", got)
+	}
+}
+
+func TestIntegrationTagListDoesNotLeakOtherUsersUnsorted(t *testing.T) {
+	ts, _ := integrationServer(t)
+	alice := newClient(t, ts.URL)
+	alice.do("POST", "/v1/auth/email/signup", map[string]any{"name": "alice", "email": "alice@example.com", "password": "password123"}, http.StatusOK)
+	alice.do("POST", "/v1/auth/email/login", map[string]any{"email": "alice@example.com", "password": "password123"}, http.StatusOK)
+	bob := newClient(t, ts.URL)
+	bob.do("POST", "/v1/auth/email/signup", map[string]any{"name": "bob", "email": "bob@example.com", "password": "password123"}, http.StatusOK)
+	bob.do("POST", "/v1/auth/email/login", map[string]any{"email": "bob@example.com", "password": "password123"}, http.StatusOK)
+
+	alice.do("POST", "/v1/raindrop", map[string]any{
+		"link": "https://example.com/alice", "title": "Alice", "collectionId": -1, "tags": []string{"alice-only"},
+	}, http.StatusOK)
+	bob.do("POST", "/v1/raindrop", map[string]any{
+		"link": "https://example.com/bob", "title": "Bob", "collectionId": -1, "tags": []string{"bob-secret"},
+	}, http.StatusOK)
+
+	tags := alice.do("GET", "/v1/tags/0", nil, http.StatusOK)
+	var names []string
+	for _, raw := range tags["items"].([]any) {
+		names = append(names, raw.(map[string]any)["_id"].(string))
+	}
+	if len(names) != 1 || names[0] != "alice-only" {
+		t.Fatalf("alice sees tags %v", names)
+	}
+}

@@ -118,7 +118,7 @@ func (s *Store) ListRaindrops(ctx context.Context, userID, collectionID int64, s
 		if err := s.loadRaindropTags(ctx, r); err != nil {
 			return nil, 0, err
 		}
-		if err := s.loadRaindropHighlights(ctx, r); err != nil {
+		if err := s.loadRaindropHighlights(ctx, userID, r); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -141,7 +141,7 @@ func (s *Store) GetRaindrop(ctx context.Context, userID, id int64) (*domain.Rain
 	if err := s.loadRaindropTags(ctx, r); err != nil {
 		return nil, err
 	}
-	if err := s.loadRaindropHighlights(ctx, r); err != nil {
+	if err := s.loadRaindropHighlights(ctx, userID, r); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -302,9 +302,12 @@ func (s *Store) loadRaindropTags(ctx context.Context, r *domain.Raindrop) error 
 	return rows.Err()
 }
 
-func (s *Store) loadRaindropHighlights(ctx context.Context, r *domain.Raindrop) error {
+// loadRaindropHighlights returns only the viewer's own highlights. Highlights are
+// per-user annotations (see ListHighlights), so a collaborator must not see the
+// notes someone else wrote on a shared bookmark.
+func (s *Store) loadRaindropHighlights(ctx context.Context, userID int64, r *domain.Raindrop) error {
 	rows, err := s.DB.Query(ctx, `SELECT id, text, note, color, position, created_at, updated_at
-		FROM highlights WHERE raindrop_id=$1 ORDER BY created_at`, r.ID)
+		FROM highlights WHERE raindrop_id=$1 AND user_id=$2 ORDER BY created_at`, r.ID, userID)
 	if err != nil {
 		return err
 	}
@@ -391,14 +394,17 @@ func (s *Store) setHighlightsTx(ctx context.Context, tx pgx.Tx, userID, raindrop
 			continue
 		}
 		if in.Text != nil && strings.TrimSpace(*in.Text) == "" {
-			if _, err := tx.Exec(ctx, `DELETE FROM highlights WHERE id=$1 AND raindrop_id=$2`, in.ID, raindropID); err != nil {
+			// Scope by author: an id alone would let a collaborator delete somebody
+			// else's highlight on the same bookmark.
+			if _, err := tx.Exec(ctx, `DELETE FROM highlights WHERE id=$1 AND raindrop_id=$2 AND user_id=$3`,
+				in.ID, raindropID, userID); err != nil {
 				return err
 			}
 			continue
 		}
-		_, err := tx.Exec(ctx, `UPDATE highlights SET text=coalesce($3,text), note=coalesce($4,note),
-			color=coalesce($5,color), position=coalesce($6::jsonb,position), updated_at=now()
-			WHERE id=$1 AND raindrop_id=$2`, in.ID, raindropID, in.Text, in.Note, in.Color, jsonOrNull(in.Position))
+		_, err := tx.Exec(ctx, `UPDATE highlights SET text=coalesce($4,text), note=coalesce($5,note),
+			color=coalesce($6,color), position=coalesce($7::jsonb,position), updated_at=now()
+			WHERE id=$1 AND raindrop_id=$2 AND user_id=$3`, in.ID, raindropID, userID, in.Text, in.Note, in.Color, jsonOrNull(in.Position))
 		if err != nil {
 			return err
 		}

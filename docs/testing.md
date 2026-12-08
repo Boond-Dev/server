@@ -776,3 +776,5 @@ the checklist with the person who performed it.
 | `TestSanitizeFilenameHandlesLongExtensions` | 400-byte extension cannot panic the slice; path components stripped |
 | `TestHashedRateKeyIsBounded` | limiter keys are fixed size for megabyte input and still distinguish values |
 | `TestPageOffsetDoesNotOverflow` | `MaxInt` page never yields a negative OFFSET |
+| `TestIntegrationHighlightsAreScoped` | a collaborator sees no highlights on a shared bookmark and cannot delete the author's highlight by id |
+| `TestIntegrationTagListDoesNotLeak` | `GET /tags/0` lists only the caller's Unsorted tags |

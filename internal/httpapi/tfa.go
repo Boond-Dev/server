@@ -239,6 +239,13 @@ func (s *Server) tfaEnable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = s.store.AcceptTOTPStep(r.Context(), u.ID, time.Now().Unix()/30-1)
+	// A stolen session could enrol its own authenticator and lock the owner out;
+	// the only signal available without changing the documented code-only API is
+	// an out-of-band notice, plus signing out every other device.
+	s.sendEmail(u.Email, "Two-factor authentication enabled",
+		"Two-factor authentication was enabled on your Boond account.\n\nIf this was not you, disable it in settings and change your password immediately.")
+	_ = s.store.RevokeAllSessions(r.Context(), u.ID)
+	_ = s.issueSession(w, r, u.ID)
 	fresh, err := s.store.GetUserByID(r.Context(), u.ID)
 	if err != nil {
 		s.fail(w, r, domain.Internal(err))
@@ -275,6 +282,10 @@ func (s *Server) tfaDisable(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, domain.Internal(err))
 		return
 	}
+	s.sendEmail(u.Email, "Two-factor authentication disabled",
+		"Two-factor authentication was disabled on your Boond account.\n\nIf this was not you, change your password immediately.")
+	_ = s.store.RevokeAllSessions(r.Context(), u.ID)
+	_ = s.issueSession(w, r, u.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"result": true})
 }
 

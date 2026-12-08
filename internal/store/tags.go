@@ -15,14 +15,14 @@ func (s *Store) ListTags(ctx context.Context, userID, collectionID int64, nested
 	if err != nil {
 		return nil, err
 	}
-	if len(ids) == 0 {
-		return []domain.TagCount{}, nil
-	}
+	// Unsorted (-1) is a shared sentinel id, so it must be matched by owner, not
+	// by collection id: keeping -1 inside ids made this list every other user's
+	// Unsorted tags.
 	rows, err := s.DB.Query(ctx, `SELECT min(t.name::text), count(DISTINCT r.id)
 		FROM tags t JOIN raindrop_tags rt ON rt.tag_id=t.id
 		JOIN raindrops r ON r.id=rt.raindrop_id
 		WHERE r.deleted_at IS NULL AND r.collection_id <> -99
-		  AND (r.collection_id = ANY($2) OR (r.collection_id = -1 AND r.owner_id = $1))
+		  AND (r.collection_id = ANY($2::bigint[]) OR (r.collection_id = -1 AND r.owner_id = $1))
 		GROUP BY lower(t.name) ORDER BY count(DISTINCT r.id) DESC, lower(min(t.name::text))`, userID, ids)
 	if err != nil {
 		return nil, err
@@ -42,11 +42,10 @@ func (s *Store) ListTags(ctx context.Context, userID, collectionID int64, nested
 func (s *Store) tagScopeIDs(ctx context.Context, userID, collectionID int64, nested bool) ([]int64, error) {
 	switch collectionID {
 	case 0:
-		ids, err := s.AccessibleCollectionIDs(ctx, userID)
-		if err != nil {
-			return nil, err
-		}
-		return append(ids, -1), nil
+		// Deliberately without the -1 sentinel: callers add the owner-scoped
+		// "collection_id = -1 AND owner_id = $user" clause so Unsorted rows of
+		// other users can never be matched.
+		return s.AccessibleCollectionIDs(ctx, userID)
 	case -1:
 		return []int64{-1}, nil
 	case -99:
@@ -71,10 +70,17 @@ func (s *Store) tagScopeSQL(ctx context.Context, userID, collectionID int64, nes
 	if err != nil {
 		return "", nil, err
 	}
-	if len(ids) == 0 {
-		return "FALSE", nil, nil
+	// Unsorted is matched by owner, never by the -1 id, which every user shares.
+	switch collectionID {
+	case 0:
+		return fmt.Sprintf("(r.collection_id = ANY($%d::bigint[]) OR (r.collection_id = -1 AND r.owner_id = $%d))",
+			argStart, argStart+1), []any{ids, userID}, nil
+	case -1:
+		return fmt.Sprintf("r.collection_id = -1 AND r.owner_id = $%d", argStart), []any{userID}, nil
+	case -99:
+		return fmt.Sprintf("r.collection_id = -99 AND r.owner_id = $%d", argStart), []any{userID}, nil
 	}
-	return fmt.Sprintf("r.collection_id = ANY($%d)", argStart), []any{ids}, nil
+	return fmt.Sprintf("r.collection_id = ANY($%d::bigint[])", argStart), []any{ids}, nil
 }
 
 func (s *Store) RenameTags(ctx context.Context, userID, collectionID int64, names []string, replace string) error {

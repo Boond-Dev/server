@@ -25,6 +25,7 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	oldEmail := u.Email
 	m, err := s.decodeMap(r)
 	if err != nil {
 		s.fail(w, r, err)
@@ -145,11 +146,15 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if passwordChanged {
-		if err := s.store.SetPasswordHash(r.Context(), u.ID, u.PasswordHash); err != nil {
-			s.fail(w, r, err)
-			return
+	if passwordChanged || emailChanged {
+		if passwordChanged {
+			if err := s.store.SetPasswordHash(r.Context(), u.ID, u.PasswordHash); err != nil {
+				s.fail(w, r, err)
+				return
+			}
 		}
+		// Both a password change and an email change invalidate other sessions:
+		// whoever was signed in with the old credentials must sign in again.
 		_ = s.store.RevokeAllSessions(r.Context(), u.ID)
 		_ = s.issueSession(w, r, u.ID)
 	}
@@ -163,6 +168,12 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		if token, err := s.store.CreateEmailToken(r.Context(), u.ID, "confirm", u.Email, nil, 24*time.Hour); err == nil {
 			link := strings.TrimRight(s.cfg.AppURL.String(), "/") + "/account/confirm/" + token
 			s.sendEmail(u.Email, "Confirm your new Boond email", "Confirm your new email address:\n\n"+link)
+		}
+		// Warn the previous address too: it is the only one guaranteed to reach
+		// the real owner if the change was made with a stolen session.
+		if oldEmail != "" && !strings.EqualFold(oldEmail, u.Email) {
+			s.sendEmail(oldEmail, "Your Boond email address was changed",
+				"The email address on your Boond account was changed to "+u.Email+".\n\nIf you did not do this, reset your password immediately.")
 		}
 	}
 	fresh, err := s.store.GetUserByID(r.Context(), u.ID)
