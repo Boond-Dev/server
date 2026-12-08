@@ -1311,3 +1311,75 @@ func TestIntegrationTagListDoesNotLeakOtherUsersUnsorted(t *testing.T) {
 		t.Fatalf("alice sees tags %v", names)
 	}
 }
+
+func TestIntegrationAdminSecurityActions(t *testing.T) {
+	ts, st := integrationServer(t)
+	hash, _ := auth.HashPassword("password123")
+	adminUser, err := st.CreateUser(context.Background(), "secadmin", "secadmin@example.com", "Admin", hash, 100<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(context.Background(), `UPDATE users SET email_confirmed=TRUE, is_admin=TRUE WHERE id=$1`, adminUser.ID); err != nil {
+		t.Fatal(err)
+	}
+	target, err := st.CreateUser(context.Background(), "victim", "victim@example.com", "Victim", hash, 100<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(context.Background(), `UPDATE users SET email_confirmed=TRUE WHERE id=$1`, target.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	admin := newClient(t, ts.URL)
+	admin.do("POST", "/v1/auth/email/login", map[string]any{"email": "secadmin", "password": "password123"}, http.StatusOK)
+	victim := newClient(t, ts.URL)
+	victim.do("POST", "/v1/auth/email/login", map[string]any{"email": "victim", "password": "password123"}, http.StatusOK)
+
+	// The victim enrols 2FA.
+	cfg := victim.do("GET", "/v1/user/tfa", nil, http.StatusOK)
+	secret := cfg["secret"].(string)
+	code, _ := totp.GenerateCode(secret, time.Now())
+	victim.do("POST", "/v1/user/tfa", map[string]any{"code": code}, http.StatusOK)
+
+	users := admin.do("GET", "/admin/api/users", nil, http.StatusOK)
+	var enabled, sessions bool
+	for _, raw := range users["items"].([]any) {
+		item := raw.(map[string]any)
+		if int64(item["id"].(float64)) == target.ID {
+			enabled = item["tfaEnabled"] == true
+			sessions = item["activeSessions"].(float64) > 0
+		}
+	}
+	if !enabled || !sessions {
+		t.Fatalf("admin user list missing security state: %+v", users)
+	}
+
+	// A plain user cannot use the admin actions.
+	if code := victim.status("POST", fmt.Sprintf("/admin/api/users/%d/tfa-reset", target.ID), nil); code != http.StatusUnauthorized {
+		t.Fatalf("non-admin tfa reset status=%d", code)
+	}
+
+	admin.do("POST", fmt.Sprintf("/admin/api/users/%d/tfa-reset", target.ID), nil, http.StatusOK)
+	if err := st.RevokeAllSessions(context.Background(), target.ID); err != nil {
+		t.Fatal(err)
+	}
+	// After the reset the victim signs in with a password alone.
+	again := newClient(t, ts.URL)
+	login := again.do("POST", "/v1/auth/email/login", map[string]any{
+		"email": "victim@example.com", "password": "password123",
+	}, http.StatusOK)
+	if login["tfa"] != nil {
+		t.Fatalf("victim still challenged for 2FA: %+v", login)
+	}
+
+	// Session revocation ends an existing session.
+	if code := victim.status("GET", "/v1/user", nil); code != http.StatusUnauthorized {
+		t.Fatalf("revoked session status=%d", code)
+	}
+	again.do("POST", "/v1/auth/email/login", map[string]any{"email": "victim@example.com", "password": "password123"}, http.StatusOK)
+	again.do("GET", "/v1/user", nil, http.StatusOK)
+	admin.do("POST", fmt.Sprintf("/admin/api/users/%d/revoke-sessions", target.ID), nil, http.StatusOK)
+	if code := again.status("GET", "/v1/user", nil); code != http.StatusUnauthorized {
+		t.Fatalf("session survived revocation: %d", code)
+	}
+}

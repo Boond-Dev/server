@@ -30,6 +30,8 @@ func (s *Server) adminRoutes(r chi.Router) {
 	r.Post("/api/users", s.adminCreateUser)
 	r.Put("/api/users/{id}", s.adminUpdateUser)
 	r.Delete("/api/users/{id}", s.adminDeleteUser)
+	r.Post("/api/users/{id}/tfa-reset", s.adminResetTFA)
+	r.Post("/api/users/{id}/revoke-sessions", s.adminRevokeSessions)
 	r.Get("/api/settings", s.adminGetSettings)
 	r.Put("/api/settings", s.adminSaveSettings)
 	r.Get("/api/backups", s.adminListBackups)
@@ -292,6 +294,76 @@ func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, "admin.user.delete", strconv.FormatInt(id, 10), map[string]any{"user_id": id})
 	writeJSON(w, http.StatusOK, map[string]any{"result": true})
+}
+
+func (s *Server) adminResetTFA(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		s.fail(w, r, domain.Validation("id", "invalid user id"))
+		return
+	}
+	state, err := s.store.AdminUserSecurity(r.Context(), id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if !state.TFAEnabled {
+		s.fail(w, r, domain.Validation("tfa", "this user does not have 2FA enabled"))
+		return
+	}
+	if id == actor.ID {
+		// Allowed, but deliberate: resetting your own 2FA weakens your own account.
+		s.audit(r, "admin.user.tfa_reset.self", strconv.FormatInt(id, 10), map[string]any{"user_id": id})
+	}
+	if err := s.store.AdminResetTFA(r.Context(), id); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	// The user's enrolled devices and recovery codes are gone; make the change
+	// visible to any client holding a stale user object.
+	if err := s.store.BumpUserLastAction(r.Context(), id); err != nil {
+		s.log.Warn("tfa reset: could not bump last action", "user_id", id, "error", err)
+	}
+	if u, err := s.store.GetUserByID(r.Context(), id); err == nil && u.Email != "" {
+		s.sendEmail(u.Email, "Two-factor authentication was reset",
+			"A Boond administrator reset two-factor authentication on your account.\n\n"+
+				"Your previous authenticator and recovery codes no longer work. Sign in with your password and set up 2FA again.")
+	}
+	s.audit(r, "admin.user.tfa_reset", strconv.FormatInt(id, 10), map[string]any{"user_id": id})
+	writeJSON(w, http.StatusOK, map[string]any{"result": true})
+}
+
+func (s *Server) adminRevokeSessions(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		s.fail(w, r, domain.Validation("id", "invalid user id"))
+		return
+	}
+	if _, err := s.store.AdminUserSecurity(r.Context(), id); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if err := s.store.RevokeAllSessions(r.Context(), id); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	// OAuth access/refresh tokens are a separate credential store and must not
+	// outlive the sessions they were minted from.
+	revoked, err := s.store.RevokeAllOAuthTokens(r.Context(), id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.audit(r, "admin.user.revoke_sessions", strconv.FormatInt(id, 10),
+		map[string]any{"user_id": id, "oauth_tokens": revoked})
+	writeJSON(w, http.StatusOK, map[string]any{"result": true, "oauthTokens": revoked})
 }
 
 func (s *Server) adminGetSettings(w http.ResponseWriter, r *http.Request) {

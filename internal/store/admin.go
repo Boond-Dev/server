@@ -16,14 +16,26 @@ type AdminUser struct {
 	Email          string    `json:"email"`
 	EmailConfirmed bool      `json:"emailConfirmed"`
 	Admin          bool      `json:"admin"`
+	TFAEnabled     bool      `json:"tfaEnabled"`
+	ActiveSessions int       `json:"activeSessions"`
 	Registered     time.Time `json:"registered"`
 	Updated        time.Time `json:"updated"`
 }
 
+// AdminSecurityState is what the admin user list needs to offer TFA reset and
+// session revocation without a second round trip per user.
+type AdminSecurityState struct {
+	TFAEnabled     bool `json:"tfaEnabled"`
+	ActiveSessions int  `json:"activeSessions"`
+}
+
 func (s *Store) AdminListUsers(ctx context.Context) ([]AdminUser, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id, username::text, full_name, email::text,
-		email_confirmed, is_admin, registered_at, updated_at
-		FROM users WHERE deleted_at IS NULL ORDER BY id`)
+	rows, err := s.DB.Query(ctx, `SELECT u.id, u.username::text, u.full_name, u.email::text,
+		u.email_confirmed, u.is_admin, u.registered_at, u.updated_at,
+		u.tfa_enabled,
+		(SELECT count(*) FROM sessions se WHERE se.user_id=u.id
+			AND se.revoked_at IS NULL AND se.expires_at > now())
+		FROM users u WHERE u.deleted_at IS NULL ORDER BY u.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -31,12 +43,34 @@ func (s *Store) AdminListUsers(ctx context.Context) ([]AdminUser, error) {
 	out := []AdminUser{}
 	for rows.Next() {
 		var u AdminUser
-		if err := rows.Scan(&u.ID, &u.Name, &u.FullName, &u.Email, &u.EmailConfirmed, &u.Admin, &u.Registered, &u.Updated); err != nil {
+		if err := rows.Scan(&u.ID, &u.Name, &u.FullName, &u.Email, &u.EmailConfirmed, &u.Admin,
+			&u.Registered, &u.Updated, &u.TFAEnabled, &u.ActiveSessions); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) AdminUserSecurity(ctx context.Context, userID int64) (AdminSecurityState, error) {
+	var out AdminSecurityState
+	err := s.DB.QueryRow(ctx, `SELECT u.tfa_enabled,
+		(SELECT count(*) FROM sessions se WHERE se.user_id=u.id
+			AND se.revoked_at IS NULL AND se.expires_at > now())
+		FROM users u WHERE u.id=$1 AND u.deleted_at IS NULL`, userID).Scan(&out.TFAEnabled, &out.ActiveSessions)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, domain.NotFound("user not found")
+	}
+	return out, err
+}
+
+// AdminResetTFA disables 2FA, drops the pending enrolment secret and invalidates
+// any in-flight challenges, so the user can sign in again with just a password.
+func (s *Store) AdminResetTFA(ctx context.Context, userID int64) error {
+	if err := s.DisableTFA(ctx, userID); err != nil {
+		return err
+	}
+	return s.RevokeTFAChallenges(ctx, userID)
 }
 
 func (s *Store) AdminCountAdmins(ctx context.Context) (int, error) {

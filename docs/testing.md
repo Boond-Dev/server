@@ -782,3 +782,4 @@ the checklist with the person who performed it.
 | `TestPublicIPRejectsNAT64AndSixToFour` | NAT64/6to4 literals rejected, a real public IPv4 accepted |
 | `boond version` / `boond --help` | answer without loading config or connecting to PostgreSQL |
 | `TestOpenAPIPathsAreServed` | every path in openapi.json is a registered router route |
+| `TestIntegrationAdminSecurityActions` | admin user list exposes `tfaEnabled`/`activeSessions`; `POST /admin/api/users/{id}/tfa-reset` lets the user log in with password only; `revoke-sessions` kills an existing cookie; a non-admin gets 401 |

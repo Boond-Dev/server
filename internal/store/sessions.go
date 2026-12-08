@@ -81,3 +81,21 @@ func (s *Store) RevokeSessionByID(ctx context.Context, userID int64, id string) 
 		WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL`, id, userID)
 	return err
 }
+
+// BumpUserLastAction publishes a change so polling clients refetch the user.
+func (s *Store) BumpUserLastAction(ctx context.Context, userID int64) error {
+	_, err := s.DB.Exec(ctx, `UPDATE users SET last_action=nextval('last_action_seq'), updated_at=now()
+		WHERE id=$1`, userID)
+	return err
+}
+
+// RevokeAllOAuthTokens revokes every access and refresh token the user has issued
+// to OAuth clients and reports how many were still active.
+func (s *Store) RevokeAllOAuthTokens(ctx context.Context, userID int64) (int64, error) {
+	tag, err := s.DB.Exec(ctx, `UPDATE oauth_tokens SET revoked_at=now()
+		WHERE user_id=$1 AND revoked_at IS NULL`, userID)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}

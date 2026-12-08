@@ -1104,3 +1104,6 @@ Non-admin sessions are redirected to `/admin/login`; admin APIs return 401.
 | Export | yes | bad format | no auth | no read | unknown | — | too big | — |
 
 
+- **Admin panel**: user table now shows 2FA state and active session count, with
+  "Reset 2FA" and "Sign out" (revoke every session and OAuth token) actions. Both
+  are audited and the affected user is emailed.
