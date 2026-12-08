@@ -114,9 +114,12 @@ func (s *Server) routes() http.Handler {
 	r.Use(s.securityHeaders)
 	r.Use(s.cors)
 	r.Use(s.bodyLimit)
-	r.Use(s.rateLimit)
 	r.Use(s.collectionAccessCache)
+	// rateLimit runs after authenticate so it can key on the authenticated user;
+	// before it, the per-user branch was unreachable and every client behind one
+	// NAT shared a single bucket.
 	r.Use(s.authenticate)
+	r.Use(s.rateLimit)
 	r.Use(s.csrf)
 
 	r.Get("/healthz", s.health)
@@ -385,6 +388,10 @@ type statusWriter struct {
 	http.ResponseWriter
 	status int
 }
+
+// Unwrap lets http.ResponseController reach the underlying writer; without it
+// extendReadDeadline/extendWriteDeadline silently did nothing.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *statusWriter) WriteHeader(code int) {
 	w.status = code

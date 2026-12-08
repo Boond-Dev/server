@@ -127,7 +127,17 @@ func (c *Client) DownloadBackup(ctx context.Context, userID int64, backupID stri
 		msg, _ := io.ReadAll(io.LimitReader(res.Body, 16<<10))
 		return nil, fmt.Errorf("s3 %s: %s", res.Status, strings.TrimSpace(string(msg)))
 	}
-	return io.ReadAll(io.LimitReader(res.Body, 1<<30))
+	// Read one byte past the cap so an oversized object is reported instead of
+	// being silently truncated into a corrupt ZIP.
+	const maxBackupBytes = 1 << 30
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxBackupBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxBackupBytes {
+		return nil, fmt.Errorf("backup in s3 exceeds the %d byte download limit", maxBackupBytes)
+	}
+	return body, nil
 }
 
 func (c *Client) backupKey(userID int64, backupID string) string {

@@ -19,7 +19,10 @@ func (s *Server) forgotPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Email = strings.TrimSpace(req.Email)
-	if !s.limit(r, hashedRateKey("forgot-account:", strings.ToLower(req.Email)), 3, time.Hour) {
+	// Per (IP, account) so one attacker cannot exhaust the victim's quota and lock
+	// them out of resetting, plus a loose per-account cap against mailbombing.
+	if !s.limit(r, hashedRateKey("forgot-account:"+s.clientIP(r)+":", strings.ToLower(req.Email)), 3, time.Hour) ||
+		!s.limit(r, hashedRateKey("forgot-account-any:", strings.ToLower(req.Email)), 12, time.Hour) {
 		s.fail(w, r, domain.NewError(http.StatusTooManyRequests, "rate_limit", "too many reset requests"))
 		return
 	}
@@ -59,6 +62,9 @@ func (s *Server) recoverPassword(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, domain.Internal(err))
 		return
 	}
+	// Any other outstanding reset link must stop working once the password has
+	// been changed.
+	_ = s.store.DeleteEmailTokens(r.Context(), tok.UserID, "reset")
 	_ = s.store.RevokeAllSessions(r.Context(), tok.UserID)
 	writeJSON(w, http.StatusOK, map[string]any{"result": true, "email": tok.Email})
 }
@@ -88,6 +94,13 @@ func (s *Server) confirmEmail(w http.ResponseWriter, r *http.Request) {
 	tok, err := s.store.ConsumeEmailToken(r.Context(), req.Token, "confirm")
 	if err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	// The token carries the address it was sent to. If the account has since
+	// changed email, an old link must not be able to confirm the new address.
+	if u, err := s.store.GetUserByID(r.Context(), tok.UserID); err == nil && u != nil &&
+		tok.Email != "" && !strings.EqualFold(u.Email, tok.Email) {
+		s.fail(w, r, domain.Validation("token", "this confirmation link is for a previous email address"))
 		return
 	}
 	if err := s.store.SetEmailConfirmed(r.Context(), tok.UserID); err != nil {

@@ -206,7 +206,9 @@ function* logout({ ignore=false, all=false }) {
 		return;
 
 	try {
-		yield call(Api.get, 'auth/logout?no_redirect&'+(all===true?'all':''))
+		// POST: the server only revokes every session when the all flag arrives on
+		// a POST request; the previous GET logged out only the current session.
+		yield call(Api.post, 'auth/logout?no_redirect=1'+(all===true?'&all':''))
 		yield put({type: 'RESET'})
 		yield put({type: USER_NOT_AUTHORIZED})
 	} catch ({message}) {

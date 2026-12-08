@@ -63,7 +63,7 @@ func integrationServer(t *testing.T) (*httptest.Server, *store.Store) {
 	cfg := config.Config{
 		PublicURL: public, APIURL: public, AppURL: public, MediaURL: media,
 		CookieName: "boond_session", AllowedOrigins: []string{"http://localhost:8080"},
-		SessionTTL: 24 * time.Hour, MaxBodyBytes: 32 << 20, RateLimitPerMin: 10000,
+		SessionTTL: 24 * time.Hour, MaxBodyBytes: 32 << 20, RateLimitPerMin: 10000, CSRFRequireClient: true,
 		StoragePath: t.TempDir(), MaxUploadBytes: 10 << 20, UserQuotaBytes: 100 << 20,
 		ExportMaxBytes: 10 << 20, AutoConfirmEmail: true, AllowUnconfirmedLogin: true,
 		SignupMode: "open", JWTSecret: []byte("01234567890123456789012345678901"),

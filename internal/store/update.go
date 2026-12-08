@@ -20,13 +20,22 @@ type preparedUpdate struct {
 func (s *Store) applyRaindropUpdate(ctx context.Context, userID int64, current *domain.Raindrop, in domain.RaindropInput) (*preparedUpdate, error) {
 	oldCollection := current.CollectionID
 	if in.CollectionID != nil && *in.CollectionID != current.CollectionID {
-		owner, err := s.resolveWriteOwner(ctx, userID, *in.CollectionID)
-		if err != nil {
-			return nil, err
+		if *in.CollectionID == -99 {
+			// Trash is a per-user pseudo collection, not a real destination, so
+			// resolveWriteOwner (which rejects non-positive ids) must not be used
+			// here: moving an item to Trash via collectionId:-99 was impossible.
+			current.Removed = true
+			current.CollectionID = -99
+			current.Collection = domain.Ref{ID: -99}
+		} else {
+			owner, err := s.resolveWriteOwner(ctx, userID, *in.CollectionID)
+			if err != nil {
+				return nil, err
+			}
+			current.User = domain.Ref{ID: owner}
+			current.CollectionID = *in.CollectionID
+			current.Collection = domain.Ref{ID: *in.CollectionID}
 		}
-		current.User = domain.Ref{ID: owner}
-		current.CollectionID = *in.CollectionID
-		current.Collection = domain.Ref{ID: *in.CollectionID}
 	}
 	if in.Link != nil {
 		norm, err := platform.NormalizeURL(*in.Link)

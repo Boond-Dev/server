@@ -14,9 +14,8 @@ func (s *Store) Links(ctx context.Context, userID int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(ids) == 0 {
-		return "", nil
-	}
+	// No early return when the user has no collections: the query below also
+	// matches their own Unsorted items, which used to disappear entirely.
 	rows, err := s.DB.Query(ctx, `SELECT id, link FROM raindrops
 		WHERE deleted_at IS NULL AND collection_id <> -99
 		  AND (owner_id=$1 OR collection_id = ANY($2))

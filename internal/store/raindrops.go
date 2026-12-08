@@ -348,7 +348,7 @@ func (s *Store) setTagsTx(ctx context.Context, tx pgx.Tx, ownerID, raindropID in
 	seen := map[string]bool{}
 	for _, raw := range tags {
 		name := strings.TrimSpace(raw)
-		if name == "" || len(name) > 100 || seen[strings.ToLower(name)] {
+		if name == "" || len([]rune(name)) > 100 || seen[strings.ToLower(name)] {
 			continue
 		}
 		seen[strings.ToLower(name)] = true

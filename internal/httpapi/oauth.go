@@ -388,7 +388,10 @@ func (s *Server) exchangeCode(w http.ResponseWriter, r *http.Request, clientID, 
 		return
 	}
 	code := r.Form.Get("code")
-	rec, err := s.store.ConsumeAuthCode(r.Context(), code)
+	// Validate everything that can be validated before consuming the code: a
+	// wrong client, redirect or PKCE verifier used to burn the code, letting a
+	// stolen code be denied to its rightful owner.
+	rec, err := s.store.LookupAuthCode(r.Context(), code)
 	if err != nil {
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "invalid or expired code")
 		return
@@ -408,6 +411,10 @@ func (s *Server) exchangeCode(w http.ResponseWriter, r *http.Request, clientID, 
 			return
 		}
 	}
+	if _, err := s.store.ConsumeAuthCode(r.Context(), code); err != nil {
+		oauthError(w, http.StatusBadRequest, "invalid_grant", "invalid or expired code")
+		return
+	}
 	s.issueToken(w, r, client.ID, rec.UserID, rec.Scope)
 }
 
@@ -416,13 +423,21 @@ func (s *Server) exchangeRefresh(w http.ResponseWriter, r *http.Request, clientI
 	if !ok {
 		return
 	}
-	pair, err := s.store.RefreshOAuthToken(r.Context(), r.Form.Get("refresh_token"), oauthTokenTTL)
+	refresh := r.Form.Get("refresh_token")
+	// Peek at the owning client first; rotating on a mismatch would let any
+	// authenticated client revoke somebody else's refresh token.
+	owner, err := s.store.RefreshTokenClient(r.Context(), refresh)
 	if err != nil {
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "invalid refresh token")
 		return
 	}
-	if pair.ClientID != client.ID {
+	if owner != client.ID {
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "refresh token belongs to another client")
+		return
+	}
+	pair, err := s.store.RefreshOAuthToken(r.Context(), refresh, oauthTokenTTL)
+	if err != nil {
+		oauthError(w, http.StatusBadRequest, "invalid_grant", "invalid refresh token")
 		return
 	}
 	s.writeTokenResponse(w, pair)

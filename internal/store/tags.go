@@ -82,7 +82,7 @@ func (s *Store) RenameTags(ctx context.Context, userID, collectionID int64, name
 	if replace == "" {
 		return domain.Validation("replace", "replace is required")
 	}
-	if len(replace) > 100 {
+	if len([]rune(replace)) > 100 {
 		return domain.Validation("replace", "tag too long")
 	}
 	if len(names) == 0 {

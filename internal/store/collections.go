@@ -542,6 +542,11 @@ func (s *Store) EmptyTrash(ctx context.Context, userID int64) error {
 		WHERE owner_id=$1`, userID); err != nil {
 		return err
 	}
+	// Without a last_action bump, open clients never learn the Trash is empty.
+	if _, err := s.DB.Exec(ctx, `UPDATE users SET last_action=nextval('last_action_seq'),
+		updated_at=now() WHERE id=$1`, userID); err != nil {
+		return err
+	}
 	return s.RefreshStats(ctx, userID)
 }
 
@@ -598,6 +603,14 @@ func (s *Store) CleanCollections(ctx context.Context, userID int64) (int, error)
 		total += n
 		if n == 0 {
 			break
+		}
+	}
+	if total > 0 {
+		// Clients poll last_action; without a bump they keep showing the deleted
+		// collections until something else happens.
+		if _, err := s.DB.Exec(ctx, `UPDATE users SET last_action=nextval('last_action_seq'),
+			updated_at=now() WHERE id=$1`, userID); err != nil {
+			return total, err
 		}
 	}
 	invalidateAccessCache(ctx, userID)

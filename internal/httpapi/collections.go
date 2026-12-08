@@ -212,16 +212,25 @@ func (s *Server) deleteCollections(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	count := 0
+	var firstErr error
 	for _, id := range body.IDs {
+		var err error
 		if id == -99 {
-			if err := s.emptyTrash(r, u.ID); err == nil {
+			if err = s.emptyTrash(r, u.ID); err == nil {
 				count++
 			}
-			continue
-		}
-		if err := s.store.DeleteCollection(r.Context(), u.ID, id); err == nil {
+		} else if err = s.store.DeleteCollection(r.Context(), u.ID, id); err == nil {
 			count++
 		}
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	// Partial success is normal (ids the caller cannot delete), but reporting
+	// success when nothing at all was deleted hides real authorization failures.
+	if count == 0 && firstErr != nil {
+		s.fail(w, r, firstErr)
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"result": true, "modified": count})
 }

@@ -196,10 +196,24 @@ func (s *Store) OAuthTestToken(ctx context.Context, ownerID int64, id string, ro
 	if owner != ownerID {
 		return "", domain.Forbidden("not your client")
 	}
+	if !rotate {
+		// A GET must not mutate: return the current token while it is still
+		// valid, and only mint one when there is nothing to show.
+		var existing *string
+		var expires *time.Time
+		if err := s.DB.QueryRow(ctx, `SELECT test_token, test_token_expires_at
+			FROM oauth_clients WHERE id=$1`, id).Scan(&existing, &expires); err == nil &&
+			existing != nil && *existing != "" && expires != nil && expires.After(time.Now()) {
+			return *existing, nil
+		}
+	}
 	token := "rdtest_" + platform.RandomToken(32)
 	expires := time.Now().Add(24 * time.Hour)
-	if _, err := s.DB.Exec(ctx, `UPDATE oauth_clients SET test_token=NULL,
-		test_token_hash=$2, test_token_expires_at=$3 WHERE id=$1`, id, platform.TokenHash(token), expires); err != nil {
+	// test_token holds the plaintext so the developer settings page can show it
+	// without rotating; the hash is what the bearer path verifies.
+	if _, err := s.DB.Exec(ctx, `UPDATE oauth_clients SET test_token=$2,
+		test_token_hash=$3, test_token_expires_at=$4 WHERE id=$1`, id, token,
+		platform.TokenHash(token), expires); err != nil {
 		return "", err
 	}
 	// Keep the token in oauth_tokens too, so the normal bearer path works.
@@ -242,6 +256,36 @@ func (s *Store) CreateAuthCode(ctx context.Context, clientID string, userID int6
 		VALUES ($1,$2,$3,$4,$5,$6,$7,now()+interval '10 minutes')`,
 		platform.TokenHash(code), clientID, userID, redirect, scope, nullString(challenge), nullString(method))
 	return code, err
+}
+
+// LookupAuthCode reads an unused, unexpired code without consuming it, so the
+// caller can validate client, redirect URI and PKCE before burning it. Otherwise
+// any authenticated client could invalidate a code it does not own.
+func (s *Store) LookupAuthCode(ctx context.Context, code string) (*AuthCode, error) {
+	var a AuthCode
+	err := s.DB.QueryRow(ctx, `SELECT client_id, user_id, redirect_uri, scope,
+		coalesce(code_challenge,''), coalesce(code_challenge_method,'')
+		FROM oauth_codes WHERE code_hash=$1 AND used_at IS NULL AND expires_at > now()`,
+		platform.TokenHash(code)).Scan(&a.ClientID, &a.UserID, &a.RedirectURI, &a.Scope, &a.Challenge, &a.ChallengeM)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.NewError(400, "invalid_grant", "invalid or expired code")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+// RefreshTokenClient returns the client a refresh token belongs to without
+// revoking anything, so a mismatched client cannot burn the token.
+func (s *Store) RefreshTokenClient(ctx context.Context, refresh string) (string, error) {
+	var clientID string
+	err := s.DB.QueryRow(ctx, `SELECT coalesce(client_id,'') FROM oauth_tokens WHERE refresh_hash=$1`,
+		platform.TokenHash(refresh)).Scan(&clientID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", domain.NewError(400, "invalid_grant", "invalid refresh token")
+	}
+	return clientID, err
 }
 
 func (s *Store) ConsumeAuthCode(ctx context.Context, code string) (*AuthCode, error) {

@@ -77,3 +77,11 @@ func (s *Store) PeekEmailToken(ctx context.Context, token, purpose string) (*Ema
 	}
 	return &out, nil
 }
+
+// DeleteEmailTokens invalidates every unused token of a purpose for a user. A
+// password reset must not leave older reset links working.
+func (s *Store) DeleteEmailTokens(ctx context.Context, userID int64, purpose string) error {
+	_, err := s.DB.Exec(ctx, `DELETE FROM email_tokens WHERE user_id=$1 AND purpose=$2 AND used_at IS NULL`,
+		userID, purpose)
+	return err
+}

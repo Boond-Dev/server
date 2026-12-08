@@ -261,72 +261,98 @@ func (s *Store) RemoveShare(ctx context.Context, ownerID, collectionID, targetID
 	return s.bumpCollectionTree(ctx, collectionID)
 }
 
-func (s *Store) JoinByToken(ctx context.Context, userID int64, token string) (int64, string, error) {
-	var inviteID string
-	var collectionID int64
+type collectionInvite struct {
+	id           string
+	collectionID int64
+	role         string
+	reusable     bool
+}
+
+// resolveInvite validates an invite token without changing anything, so a caller
+// can reject a mismatched collection before the share row is written.
+func (s *Store) resolveInvite(ctx context.Context, userID int64, token string) (collectionInvite, error) {
+	var invite collectionInvite
 	var role string
 	var email *string
-	var reusable bool
 	var accepted *time.Time
 	var revoked *time.Time
 	var expires *time.Time
 	err := s.DB.QueryRow(ctx, `SELECT id::text, collection_id, role, email::text, reusable,
 		accepted_at, revoked_at, expires_at FROM collection_invites WHERE token_hash=$1`,
-		platform.TokenHash(token)).Scan(&inviteID, &collectionID, &role, &email, &reusable, &accepted, &revoked, &expires)
+		platform.TokenHash(token)).Scan(&invite.id, &invite.collectionID, &role, &email, &invite.reusable, &accepted, &revoked, &expires)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, "", domain.NewError(403, "CollaboratorsIncorrectToken", "incorrect token")
+		return invite, domain.NewError(403, "CollaboratorsIncorrectToken", "incorrect token")
 	}
 	if err != nil {
-		return 0, "", err
+		return invite, err
 	}
+	invite.role = role
 	if revoked != nil || (expires != nil && expires.Before(time.Now())) {
-		return 0, "", domain.NewError(403, "CollaboratorsIncorrectToken", "incorrect token")
+		return invite, domain.NewError(403, "CollaboratorsIncorrectToken", "incorrect token")
 	}
-	if accepted != nil && !reusable {
-		return 0, "", domain.NewError(403, "CollaboratorsAlready", "already joined")
+	if accepted != nil && !invite.reusable {
+		return invite, domain.NewError(403, "CollaboratorsAlready", "already joined")
 	}
 	u, err := s.GetUserByID(ctx, userID)
 	if err != nil {
-		return 0, "", err
+		return invite, err
 	}
 	if email != nil && !strings.EqualFold(*email, u.Email) {
-		return 0, "", domain.NewError(403, "CollaboratorsIncorrectToken", "token is for another email")
+		return invite, domain.NewError(403, "CollaboratorsIncorrectToken", "token is for another email")
 	}
+	return invite, nil
+}
+
+func (s *Store) applyInvite(ctx context.Context, userID int64, invite collectionInvite) error {
 	tag, err := s.DB.Exec(ctx, `INSERT INTO collection_shares (collection_id, user_id, role, created_by)
 		VALUES ($1,$2,$3,(SELECT created_by FROM collection_invites WHERE id=$4))
-		ON CONFLICT (collection_id, user_id) DO NOTHING`, collectionID, userID, role, inviteID)
+		ON CONFLICT (collection_id, user_id) DO NOTHING`, invite.collectionID, userID, invite.role, invite.id)
 	if err != nil {
-		return 0, "", err
+		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return 0, "", domain.NewError(403, "CollaboratorsAlready", "already joined")
+		return domain.NewError(403, "CollaboratorsAlready", "already joined")
 	}
-	if !reusable {
+	if !invite.reusable {
 		if _, err := s.DB.Exec(ctx, `UPDATE collection_invites SET accepted_at=now(), accepted_by=$2
-			WHERE id=$1`, inviteID, userID); err != nil {
-			return 0, "", err
+			WHERE id=$1`, invite.id, userID); err != nil {
+			return err
 		}
 	}
-	if err := s.appendToFirstGroup(ctx, userID, collectionID); err != nil {
-		return 0, "", err
+	if err := s.appendToFirstGroup(ctx, userID, invite.collectionID); err != nil {
+		return err
 	}
 	_, _ = s.DB.Exec(ctx, `UPDATE users SET last_action=nextval('last_action_seq') WHERE id=$1`, userID)
 	invalidateAccessCache(ctx, userID)
-	if err := s.bumpCollectionTree(ctx, collectionID); err != nil {
+	return s.bumpCollectionTree(ctx, invite.collectionID)
+}
+
+func (s *Store) JoinByToken(ctx context.Context, userID int64, token string) (int64, string, error) {
+	invite, err := s.resolveInvite(ctx, userID, token)
+	if err != nil {
 		return 0, "", err
 	}
-	return collectionID, role, nil
+	if err := s.applyInvite(ctx, userID, invite); err != nil {
+		return 0, "", err
+	}
+	return invite.collectionID, invite.role, nil
 }
 
 func (s *Store) JoinCollection(ctx context.Context, userID, collectionID int64, token string) (string, error) {
-	cid, role, err := s.JoinByToken(ctx, userID, token)
+	// Validate the token against the collection in the path before applying it:
+	// previously the share row was written first, so a token for collection A used
+	// on /collection/B/join still joined A and then reported an error.
+	invite, err := s.resolveInvite(ctx, userID, token)
 	if err != nil {
 		return "", err
 	}
-	if cid != collectionID {
+	if invite.collectionID != collectionID {
 		return "", domain.NewError(403, "CollaboratorsNoCollection", "token is for another collection")
 	}
-	return role, nil
+	if err := s.applyInvite(ctx, userID, invite); err != nil {
+		return "", err
+	}
+	return invite.role, nil
 }
 
 func (s *Store) bumpCollectionTree(ctx context.Context, collectionID int64) error {
