@@ -785,3 +785,4 @@ the checklist with the person who performed it.
 | `TestIntegrationAdminSecurityActions` | admin user list exposes `tfaEnabled`/`activeSessions`; `POST /admin/api/users/{id}/tfa-reset` lets the user log in with password only; `revoke-sessions` kills an existing cookie; a non-admin gets 401 |
 | `TestIntegrationBackupRestoreKeepsRichFields` | a backup of an item with type/media/reminder/order/tags restores all of them, and a tampered backup.json is rejected |
 | `TestVerifyBackupChecksum` / `TestParseBackupJSONRestoresRichFields` | sha256 checksum round trip (tamper detected, checksums optional) and rich fields survive parsing |
+| `TestIntegrationListBatchesTagsAndHighlights` | every row of a page carries the same tags/highlights as `GET /raindrop/{id}` (batched loaders, no N+1) |

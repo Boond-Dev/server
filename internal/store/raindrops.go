@@ -114,15 +114,75 @@ func (s *Store) ListRaindrops(ctx context.Context, userID, collectionID int64, s
 	if err := rows.Err(); err != nil {
 		return nil, 0, err
 	}
-	for _, r := range items {
-		if err := s.loadRaindropTags(ctx, r); err != nil {
-			return nil, 0, err
-		}
-		if err := s.loadRaindropHighlights(ctx, userID, r); err != nil {
-			return nil, 0, err
-		}
+	// Two batched queries instead of two per row: a 50-item page used to cost 101
+	// round trips.
+	if err := s.loadBatchTagsAndHighlights(ctx, userID, items); err != nil {
+		return nil, 0, err
 	}
 	return items, total, nil
+}
+
+// loadBatchTagsAndHighlights fills Tags and Highlights for a whole page with two
+// queries (one per relation) instead of two per raindrop.
+func (s *Store) loadBatchTagsAndHighlights(ctx context.Context, userID int64, items []*domain.Raindrop) error {
+	if len(items) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(items))
+	byID := make(map[int64]*domain.Raindrop, len(items))
+	for _, item := range items {
+		ids = append(ids, item.ID)
+		byID[item.ID] = item
+		item.Tags = []string{}
+		item.Highlights = []domain.Highlight{}
+	}
+
+	tagRows, err := s.DB.Query(ctx, `SELECT rt.raindrop_id, t.display_name FROM raindrop_tags rt
+		JOIN tags t ON t.id=rt.tag_id WHERE rt.raindrop_id = ANY($1)
+		ORDER BY rt.raindrop_id, lower(t.display_name)`, ids)
+	if err != nil {
+		return err
+	}
+	for tagRows.Next() {
+		var raindropID int64
+		var name string
+		if err := tagRows.Scan(&raindropID, &name); err != nil {
+			tagRows.Close()
+			return err
+		}
+		if item := byID[raindropID]; item != nil {
+			item.Tags = append(item.Tags, name)
+		}
+	}
+	tagRows.Close()
+	if err := tagRows.Err(); err != nil {
+		return err
+	}
+
+	highlightRows, err := s.DB.Query(ctx, `SELECT raindrop_id, id, text, note, color, position,
+		created_at, updated_at FROM highlights
+		WHERE raindrop_id = ANY($1) AND user_id=$2
+		ORDER BY raindrop_id, created_at`, ids, userID)
+	if err != nil {
+		return err
+	}
+	defer highlightRows.Close()
+	for highlightRows.Next() {
+		var raindropID int64
+		var h domain.Highlight
+		var pos []byte
+		if err := highlightRows.Scan(&raindropID, &h.ID, &h.Text, &h.Note, &h.Color, &pos,
+			&h.Created, &h.LastUpdate); err != nil {
+			return err
+		}
+		if len(pos) > 0 {
+			h.Position = pos
+		}
+		if item := byID[raindropID]; item != nil {
+			item.Highlights = append(item.Highlights, h)
+		}
+	}
+	return highlightRows.Err()
 }
 
 func (s *Store) GetRaindrop(ctx context.Context, userID, id int64) (*domain.Raindrop, error) {

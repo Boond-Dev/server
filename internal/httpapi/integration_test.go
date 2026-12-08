@@ -1473,3 +1473,53 @@ func TestIntegrationBackupRestoreKeepsRichFields(t *testing.T) {
 		t.Fatal("tampered backup manifest was accepted")
 	}
 }
+
+func TestIntegrationListBatchesTagsAndHighlights(t *testing.T) {
+	ts, st := integrationServer(t)
+	hash, _ := auth.HashPassword("password123")
+	u, err := st.CreateUser(context.Background(), "batchuser", "batch@example.com", "Batch", hash, 100<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(context.Background(), `UPDATE users SET email_confirmed=TRUE WHERE id=$1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	c := newClient(t, ts.URL)
+	c.do("POST", "/v1/auth/email/login", map[string]any{"email": "batch@example.com", "password": "password123"}, http.StatusOK)
+	col := c.do("POST", "/v1/collection", map[string]any{"title": "Batch"}, http.StatusOK)
+	cid := int64(col["item"].(map[string]any)["_id"].(float64))
+
+	want := map[string]map[string]any{}
+	for i := 0; i < 5; i++ {
+		link := fmt.Sprintf("https://example.com/b%d", i)
+		created := c.do("POST", "/v1/raindrop", map[string]any{
+			"link": link, "title": fmt.Sprintf("Item %d", i), "collectionId": cid,
+			"tags":       []string{fmt.Sprintf("tag%d", i), "shared"},
+			"highlights": []map[string]any{{"text": fmt.Sprintf("note %d", i)}},
+		}, http.StatusOK)
+		want[link] = created["item"].(map[string]any)
+	}
+
+	// The page listing must carry exactly the tags and highlights the item
+	// endpoint reports, now that both come from batched queries.
+	list := c.do("GET", fmt.Sprintf("/v1/raindrops/%d?perpage=50", cid), nil, http.StatusOK)
+	items := list["items"].([]any)
+	if len(items) != len(want) {
+		t.Fatalf("listed %d items", len(items))
+	}
+	for _, raw := range items {
+		item := raw.(map[string]any)
+		link := item["link"].(string)
+		single := c.do("GET", fmt.Sprintf("/v1/raindrop/%d", int64(item["_id"].(float64))), nil, http.StatusOK)
+		one := single["item"].(map[string]any)
+		if len(item["tags"].([]any)) != len(one["tags"].([]any)) {
+			t.Fatalf("%s tags: list=%v single=%v", link, item["tags"], one["tags"])
+		}
+		if len(item["highlights"].([]any)) != len(one["highlights"].([]any)) {
+			t.Fatalf("%s highlights: list=%v single=%v", link, item["highlights"], one["highlights"])
+		}
+		if len(item["tags"].([]any)) != 2 || len(item["highlights"].([]any)) != 1 {
+			t.Fatalf("%s lost data: tags=%v highlights=%v", link, item["tags"], item["highlights"])
+		}
+	}
+}
