@@ -1713,16 +1713,17 @@
         ]
       }
     },
-    "/v1/import": {
+    "/v1/import/file": {
       "post": {
         "tags": [
           "Import"
         ],
-        "summary": "Import a bookmarks file or Boond backup ZIP",
-        "operationId": "import",
+        "summary": "Parse a bookmarks file or Boond backup ZIP into an import tree",
+        "description": "Returns the parsed tree and counts; the client creates the collections and bookmarks from it. Accepts a multipart file field named 'import' (Netscape HTML, CSV, JSON, ENEX, TXT or a ZIP).",
+        "operationId": "importFile",
         "responses": {
           "200": {
-            "description": "Import accepted",
+            "description": "Parsed tree and counts",
             "content": {
               "application/json": {
                 "schema": {
@@ -1733,16 +1734,22 @@
           },
           "401": {
             "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "requestBody": {
           "required": true,
           "content": {
-            "application/json": {
+            "multipart/form-data": {
               "schema": {
                 "type": "object",
+                "required": [
+                  "import"
+                ],
                 "properties": {
-                  "file": {
+                  "import": {
                     "type": "string",
                     "format": "binary"
                   }

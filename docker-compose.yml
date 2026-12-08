@@ -15,7 +15,7 @@ name: boond
 
 x-boond-build: &boond-build
   context: .
-  # Not committed yet; the P0 milestone adds the multi-stage distroless image.
+  # Multi-stage distroless image built from this repository's Dockerfile.
   dockerfile: Dockerfile
 
 # Shared by `boond` and `migrate`; overrides values from .env where the

@@ -780,3 +780,5 @@ the checklist with the person who performed it.
 | `TestIntegrationTagListDoesNotLeak` | `GET /tags/0` lists only the caller's Unsorted tags |
 | `TestCanonicalURIEncodesSubDelimiters` | `$&()=:` in an object key are percent-encoded in the SigV4 canonical URI |
 | `TestPublicIPRejectsNAT64AndSixToFour` | NAT64/6to4 literals rejected, a real public IPv4 accepted |
+| `boond version` / `boond --help` | answer without loading config or connecting to PostgreSQL |
+| `TestOpenAPIPathsAreServed` | every path in openapi.json is a registered router route |

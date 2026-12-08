@@ -94,8 +94,9 @@ func (s *Store) MarkJWTUsed(ctx context.Context, userID int64, jti string, expir
 	return nil
 }
 
-func (s *Store) RevokeTFAChallenges(ctx context.Context, userID int64) {
-	_, _ = s.DB.Exec(ctx, `UPDATE tfa_challenges SET used_at=now() WHERE user_id=$1 AND used_at IS NULL`, userID)
+func (s *Store) RevokeTFAChallenges(ctx context.Context, userID int64) error {
+	_, err := s.DB.Exec(ctx, `UPDATE tfa_challenges SET used_at=now() WHERE user_id=$1 AND used_at IS NULL`, userID)
+	return err
 }
 
 func (s *Store) UseRecoveryCode(ctx context.Context, userID int64, hash string) (bool, error) {

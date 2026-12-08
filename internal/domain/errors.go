@@ -76,6 +76,9 @@ func Internal(err error) *Error {
 }
 
 func AsError(err error) *Error {
+	if err == nil {
+		return nil
+	}
 	var e *Error
 	if errors.As(err, &e) {
 		return e

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -34,10 +35,42 @@ func main() {
 	}
 }
 
+func usage(w io.Writer) {
+	fmt.Fprintf(w, `boond %s
+
+Usage:
+  boond [command]
+
+Commands:
+  serve        Start the API and web server (default)
+  migrate      Apply database migrations and exit
+  admin        Administrative tasks (reset-tfa, revoke-sessions)
+  doctor       Print environment diagnostics
+  healthcheck  Probe BOOND_HEALTHCHECK_URL and exit
+  version      Print the version and exit
+`, version)
+}
+
 func run() error {
 	cmd := "serve"
 	if len(os.Args) > 1 {
 		cmd = os.Args[1]
+	}
+	// Handle the pure-CLI commands before touching configuration or the database:
+	// `boond --help` and `boond version` used to require a reachable Postgres.
+	switch cmd {
+	case "version", "--version", "-v":
+		fmt.Printf("boond %s (%s, %s)\n", version, commit, date)
+		return nil
+	case "help", "--help", "-h":
+		usage(os.Stdout)
+		return nil
+	case "healthcheck":
+		return healthcheck()
+	case "serve", "migrate", "admin", "doctor":
+	default:
+		usage(os.Stderr)
+		return fmt.Errorf("unknown command %q", cmd)
 	}
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	_ = fs.Parse(os.Args[min(2, len(os.Args)):])
@@ -46,13 +79,6 @@ func run() error {
 	slog.SetDefault(log)
 
 	httpapi.BuildVersion, httpapi.BuildCommit, httpapi.BuildDate = version, commit, date
-	if cmd == "version" {
-		fmt.Printf("boond %s (%s, %s)\n", version, commit, date)
-		return nil
-	}
-	if cmd == "healthcheck" {
-		return healthcheck()
-	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -108,9 +134,6 @@ func run() error {
 		}
 		log.Info("migrations complete")
 		return nil
-	case "version":
-		fmt.Printf("boond %s (%s, %s)\n", version, commit, date)
-		return nil
 	case "admin":
 		return adminCommand(context.Background(), st, cfg)
 	case "serve":
@@ -133,9 +156,14 @@ func run() error {
 		} else if n > 0 {
 			log.Info("rewrote legacy media URLs", "rows", n, "base", cfg.MediaURL.String())
 		}
-		go reminderLoop(context.Background(), st, log)
-		go purgeLoop(context.Background(), st, log, cfg.StoragePath)
-		go cleanupLoop(context.Background(), st, log)
+		// The loops share one cancellable context so they stop before the pool is
+		// closed, and each is supervised: a panic in a background goroutine would
+		// otherwise take the whole process down unrecovered.
+		loopCtx, stopLoops := context.WithCancel(context.Background())
+		defer stopLoops()
+		go supervise(log, "reminders", func() { reminderLoop(loopCtx, st, log) })
+		go supervise(log, "purge", func() { purgeLoop(loopCtx, st, log, cfg.StoragePath) })
+		go supervise(log, "cleanup", func() { cleanupLoop(loopCtx, st, log) })
 		return serve(cfg, st, log)
 	default:
 		return fmt.Errorf("unknown command %q (want serve, migrate, or version)", cmd)
@@ -290,7 +318,9 @@ func adminCommand(ctx context.Context, st *store.Store, cfg config.Config) error
 		if err := st.DisableTFA(ctx, user.ID); err != nil {
 			return err
 		}
-		st.RevokeTFAChallenges(ctx, user.ID)
+		if err := st.RevokeTFAChallenges(ctx, user.ID); err != nil {
+			return err
+		}
 		fmt.Printf("disabled 2FA for %s\n", user.Name)
 		return nil
 	}
@@ -343,6 +373,15 @@ func adminCommand(ctx context.Context, st *store.Store, cfg config.Config) error
 	}
 	return nil
 }
+func supervise(log *slog.Logger, name string, fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error("background loop panicked", "loop", name, "panic", r)
+		}
+	}()
+	fn()
+}
+
 func cleanupLoop(ctx context.Context, st *store.Store, log *slog.Logger) {
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()

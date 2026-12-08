@@ -95,8 +95,8 @@ the Go binary. The full contract and reconstructed architecture live under
 
 ## Releases
 
-The latest release is [`v0.16.11`](https://github.com/boond-dev/server/releases/tag/v0.16.11). The server and web images are **v0.16.11**. The extension bundles are currently
-`6.8.6-b0.17`. Firefox is published on addons.mozilla.org:
+The latest release is [`v0.16.12`](https://github.com/boond-dev/server/releases/tag/v0.16.12). The server and web images are **v0.16.12**. The extension bundles are currently
+`6.8.6-b0.18`. Firefox is published on addons.mozilla.org:
 [**Boond for Firefox**](https://addons.mozilla.org/addon/boond/). Chrome is not published
 to the Chrome Web Store, so use the release ZIP or load the unpacked build.
 
@@ -128,7 +128,9 @@ docker compose up -d --build
 curl http://127.0.0.1:8080/healthz
 ```
 
-Every server also serves an interactive API reference at `/docs` and the raw OpenAPI document at `/openapi.json` (for example <http://127.0.0.1:8080/docs>).\n\nThe reference compose ports bind to loopback only: web at
+Every server also serves an interactive API reference at `/docs` and the raw OpenAPI document at `/openapi.json` (for example <http://127.0.0.1:8080/docs>).
+
+The reference compose ports bind to loopback only: web at
 <http://127.0.0.1:3000> and API at <http://127.0.0.1:8080>. For a public
 deployment, put a TLS reverse proxy in front of the API/web origins and add its
 CIDRs to `BOOND_TRUSTED_PROXIES`; do not expose PostgreSQL.
