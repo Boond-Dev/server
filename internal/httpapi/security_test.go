@@ -9,7 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"time"
+
 	"github.com/boond-dev/server/internal/domain"
+	"github.com/pquerna/otp/totp"
 )
 
 func TestDoneURIAllowedRejectsObfuscatedRedirects(t *testing.T) {
@@ -183,5 +186,32 @@ func TestMediaKeyOwnedBy(t *testing.T) {
 		if mediaKeyOwnedBy(key, 7) {
 			t.Fatalf("accepted foreign blob %q", key)
 		}
+	}
+}
+
+func TestMatchTOTPStepIsStableAcrossSkew(t *testing.T) {
+	secret, err := totp.Generate(totp.GenerateOpts{Issuer: "Boond", AccountName: "a@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := secret.Secret()
+	base := time.Unix(1_800_000_000, 0).Truncate(30 * time.Second)
+	code, err := totp.GenerateCode(key, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	step, ok := matchTOTPStep(key, code, base)
+	if !ok || step != base.Unix()/30 {
+		t.Fatalf("step=%d ok=%v want=%d", step, ok, base.Unix()/30)
+	}
+	// 30 s later the same code still validates (skew), but it must report the
+	// step it belongs to, so AcceptTOTPStep rejects the replay.
+	if later, ok := matchTOTPStep(key, code, base.Add(30*time.Second)); !ok || later != step {
+		t.Fatalf("replay step=%d ok=%v want=%d", later, ok, step)
+	}
+	// Beyond the skew window the code is simply invalid.
+	if _, ok := matchTOTPStep(key, code, base.Add(120*time.Second)); ok {
+		t.Fatal("stale code still matched")
 	}
 }

@@ -219,6 +219,9 @@ func (s *Server) tfaEnable(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, domain.Unauthorized("invalid code"))
 		return
 	}
+	// Deliberately not recorded as an accepted step: users confirm enrollment and
+	// then often log in within the same 30 s window, and consuming the step here
+	// would reject that first login.
 	var codes []string
 	var hashes []string
 	for i := 0; i < 10; i++ {
@@ -296,17 +299,21 @@ func (s *Server) verifyTFA(r *http.Request, u *domain.User, code string) bool {
 	}
 	if u.TOTPSecret != "" {
 		secret, err := auth.Open(s.cfg.SealingKey, u.TOTPSecret)
-		if err == nil && totp.Validate(code, secret) {
-			step := time.Now().Unix() / 30
-			accepted, err := s.store.AcceptTOTPStep(r.Context(), u.ID, step)
-			if err == nil && accepted {
-				s.store.ClearTFAFailures(r.Context(), u.ID)
-				return true
+		if err == nil {
+			if step, matched := matchTOTPStep(secret, code, time.Now()); matched {
+				// Accept only a step newer than the last accepted one. Recording
+				// the wall-clock step instead would let the same observed code be
+				// replayed at X, X+1 and X+2, because validation allows ±1 skew.
+				accepted, err := s.store.AcceptTOTPStep(r.Context(), u.ID, step)
+				if err == nil && accepted {
+					s.store.ClearTFAFailures(r.Context(), u.ID)
+					return true
+				}
 			}
-			// A valid code at the same/earlier step is a replay.
-			s.store.RecordTFAFailure(r.Context(), u.ID)
-			return false
 		}
+		// A valid code at the same/earlier step is a replay.
+		s.store.RecordTFAFailure(r.Context(), u.ID)
+		return false
 	}
 	ok, err := s.store.ConsumeRecoveryCode(r.Context(), u.ID, recoveryHash(code))
 	if err == nil && ok {
@@ -315,6 +322,26 @@ func (s *Server) verifyTFA(r *http.Request, u *domain.User, code string) bool {
 	}
 	s.store.RecordTFAFailure(r.Context(), u.ID)
 	return false
+}
+
+// matchTOTPStep returns the counter value the code actually belongs to. Callers
+// store that value, not the current wall-clock step, so a code cannot be replayed
+// by simply presenting it again during the next period.
+func matchTOTPStep(secret, code string, now time.Time) (int64, bool) {
+	current := now.Unix() / 30
+	for _, offset := range []int64{0, -1, 1} {
+		step := current + offset
+		ok, err := totp.ValidateCustom(code, secret, time.Unix(step*30, 0), totp.ValidateOpts{
+			Period:    30,
+			Skew:      0,
+			Digits:    otp.DigitsSix,
+			Algorithm: otp.AlgorithmSHA1,
+		})
+		if err == nil && ok {
+			return step, true
+		}
+	}
+	return 0, false
 }
 
 func recoveryHash(code string) string {

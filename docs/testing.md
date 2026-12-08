@@ -771,3 +771,4 @@ the checklist with the person who performed it.
 | `TestParseBackupJSONRejectsCycles` / `TestParseBackupJSONRejectsExcessiveDepth` / `TestCollectImportCountsStopsOnCycle` | duplicate ids, self-parent and cyclic parent links are 422; a node wired to itself cannot recurse forever |
 | `TestLooksLikeBackupManifest` | the plain export `manifest.json` (`{"count":N}`) is not treated as a backup |
 | `TestIntegrationBackupIncludesTrash` | a bookmark moved to Trash still appears in the generated `backup.json` |
+| `TestMatchTOTPStepIsStableAcrossSkew` | a code from step X reports step X at X and at X+1 (so the replay is rejected) and no longer matches beyond the skew window |
