@@ -156,3 +156,32 @@ func TestBearerTokenCannotEscalate(t *testing.T) {
 		t.Fatalf("bearer authorize status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestMediaKeyOwnedBy(t *testing.T) {
+	owned := []string{
+		"covers/raindrop/7/123/abcdef.png",
+		"covers/collection/7/9/abcdef.jpg",
+		"avatars/7/abcdef.webp",
+		"oauth-icons/7/client/abcdef.png",
+		"files/7/token/name.pdf",
+	}
+	for _, key := range owned {
+		if !mediaKeyOwnedBy(key, 7) {
+			t.Fatalf("rejected own blob %q", key)
+		}
+	}
+	foreign := []string{
+		"covers/raindrop/8/123/abcdef.png",
+		"covers/collection/8/9/abcdef.jpg",
+		"avatars/8/abcdef.webp",
+		"files/8/token/name.pdf",
+		"covers/raindrop/77/123/abcdef.png",
+		"secrets/7/key.pem",
+		"7/covers/x.png",
+	}
+	for _, key := range foreign {
+		if mediaKeyOwnedBy(key, 7) {
+			t.Fatalf("accepted foreign blob %q", key)
+		}
+	}
+}

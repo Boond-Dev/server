@@ -1071,3 +1071,89 @@ func TestIntegrationHTTPFlow(t *testing.T) {
 		t.Fatalf("trash=%+v", trash)
 	}
 }
+
+func TestIntegrationMergeRejectsDescendant(t *testing.T) {
+	ts, _ := integrationServer(t)
+	c := newClient(t, ts.URL)
+	c.do("POST", "/v1/auth/email/signup", map[string]any{
+		"name": "mergeuser", "email": "merge@example.com", "password": "password123",
+	}, http.StatusOK)
+	c.do("POST", "/v1/auth/email/login", map[string]any{
+		"email": "merge@example.com", "password": "password123",
+	}, http.StatusOK)
+
+	root := c.do("POST", "/v1/collection", map[string]any{"title": "Root"}, http.StatusOK)
+	rootID := int64(root["item"].(map[string]any)["_id"].(float64))
+	child := c.do("POST", "/v1/collection", map[string]any{"title": "Child", "parentId": rootID}, http.StatusOK)
+	childID := int64(child["item"].(map[string]any)["_id"].(float64))
+	c.do("POST", "/v1/raindrop", map[string]any{
+		"link": "https://example.com/keep", "title": "Keep me", "collectionId": rootID,
+	}, http.StatusOK)
+
+	// Root -> Child would move the bookmarks into a collection that is then
+	// deleted, leaving them orphaned while reporting success.
+	if code := c.status("PUT", "/v1/collections/merge", map[string]any{
+		"to": childID, "ids": []int64{rootID},
+	}); code != http.StatusBadRequest {
+		t.Fatalf("merge into descendant status=%d", code)
+	}
+
+	if code := c.status("GET", fmt.Sprintf("/v1/collection/%d", childID), nil); code != http.StatusOK {
+		t.Fatalf("child collection lost: status=%d", code)
+	}
+	list := c.do("GET", fmt.Sprintf("/v1/raindrops/%d", rootID), nil, http.StatusOK)
+	if list["count"].(float64) != 1 {
+		t.Fatalf("bookmark lost after rejected merge: %+v", list)
+	}
+
+	// A non-descendant merge still works.
+	sibling := c.do("POST", "/v1/collection", map[string]any{"title": "Sibling"}, http.StatusOK)
+	siblingID := int64(sibling["item"].(map[string]any)["_id"].(float64))
+	moved := c.do("PUT", "/v1/collections/merge", map[string]any{
+		"to": siblingID, "ids": []int64{rootID},
+	}, http.StatusOK)
+	if moved["modified"].(float64) != 1 {
+		t.Fatalf("merge modified=%+v", moved)
+	}
+}
+
+func TestIntegrationViewerCannotBatchDelete(t *testing.T) {
+	ts, st := integrationServer(t)
+	hash, _ := auth.HashPassword("password123")
+	owner, err := st.CreateUser(context.Background(), "delowner", "delowner@example.com", "Owner", hash, 100<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(context.Background(), `UPDATE users SET email_confirmed=TRUE WHERE id=$1`, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateUser(context.Background(), "delviewer", "delviewer@example.com", "Viewer", hash, 100<<20); err != nil {
+		t.Fatal(err)
+	}
+	ownerClient := newClient(t, ts.URL)
+	ownerClient.do("POST", "/v1/auth/email/login", map[string]any{"email": "delowner", "password": "password123"}, http.StatusOK)
+	viewerClient := newClient(t, ts.URL)
+	viewerClient.do("POST", "/v1/auth/email/login", map[string]any{"email": "delviewer", "password": "password123"}, http.StatusOK)
+
+	created := ownerClient.do("POST", "/v1/collection", map[string]any{"title": "Shared"}, http.StatusOK)
+	cid := int64(created["item"].(map[string]any)["_id"].(float64))
+	drop := ownerClient.do("POST", "/v1/raindrop", map[string]any{
+		"link": "https://example.com/shared", "title": "Shared drop", "collectionId": cid,
+	}, http.StatusOK)
+	rid := int64(drop["item"].(map[string]any)["_id"].(float64))
+
+	invite := ownerClient.do("POST", fmt.Sprintf("/v1/collection/%d/sharing", cid), map[string]any{"role": "viewer"}, http.StatusOK)
+	link := invite["link"].(string)
+	viewerClient.do("GET", "/v1/collaborators/join?token="+url.QueryEscape(link[strings.LastIndex(link, "/")+1:]), nil, http.StatusOK)
+
+	// Batch delete must not be a way around the per-item write check.
+	if code := viewerClient.status("DELETE", fmt.Sprintf("/v1/raindrops/%d", cid), map[string]any{
+		"ids": []int64{rid},
+	}); code != http.StatusForbidden {
+		t.Fatalf("viewer batch delete status=%d", code)
+	}
+	got := ownerClient.do("GET", fmt.Sprintf("/v1/raindrop/%d", rid), nil, http.StatusOK)
+	if got["item"] == nil {
+		t.Fatalf("bookmark deleted by viewer: %+v", got)
+	}
+}

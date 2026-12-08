@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -369,11 +370,34 @@ func (s *Server) deleteMedia(userID int64, raw string) {
 		return
 	}
 	key := strings.TrimPrefix(raw, base)
+	// Media URLs are user-settable (a cover or avatar may be any https URL), so
+	// without an ownership check a user could point their cover at somebody
+	// else's blob and have this delete it.
+	if !mediaKeyOwnedBy(key, userID) {
+		return
+	}
 	if f, size, err := s.blobs.Open(key); err == nil {
 		_ = f.Close()
 		_ = s.store.AddFileUsage(context.Background(), userID, -size)
 	}
 	_ = s.blobs.Delete(key)
+}
+
+// mediaKeyOwnedBy reports whether a blob key belongs to the given user. Keys are
+// built as <kind>/<userID>/... (see saveImage and the file upload handler).
+func mediaKeyOwnedBy(key string, userID int64) bool {
+	parts := strings.Split(strings.TrimPrefix(key, "/"), "/")
+	uid := strconv.FormatInt(userID, 10)
+	switch {
+	case len(parts) >= 3 && parts[0] == "covers":
+		return parts[2] == uid
+	case len(parts) >= 2:
+		switch parts[0] {
+		case "avatars", "oauth-icons", "files":
+			return parts[1] == uid
+		}
+	}
+	return false
 }
 
 func (s *Server) media(w http.ResponseWriter, r *http.Request) {

@@ -336,10 +336,20 @@ func (s *Server) batchDeleteRaindrops(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	danger := r.URL.Query().Get("dangerAll") == "true" || r.URL.Query().Get("dangerAll") == "1"
-	n, err := s.store.BatchDeleteRaindrops(r.Context(), u.ID, cid, body.IDs, danger, r.URL.Query().Get("search"))
+	n, purged, err := s.store.BatchDeleteRaindrops(r.Context(), u.ID, cid, body.IDs, danger, r.URL.Query().Get("search"))
 	if err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	// Hard-deleting trashed items drops their rows; the single-item delete also
+	// removes the stored file and refunds the quota, so batch delete must too.
+	for _, f := range purged {
+		if s.blobs != nil {
+			_ = s.blobs.Delete(f.Key)
+		}
+		if f.Size > 0 {
+			_ = s.store.AddFileUsage(r.Context(), f.Owner, -f.Size)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"result": true, "modified": n})
 }

@@ -203,34 +203,52 @@ func (s *Store) allScopeIDs(ctx context.Context, userID, collectionID int64, sea
 	return ids, nil
 }
 
-func (s *Store) BatchDeleteRaindrops(ctx context.Context, userID, collectionID int64, ids []int64, dangerAll bool, search string) (int, error) {
+// PurgedFile describes a blob that became unreachable because its raindrop was
+// hard-deleted. The caller removes it from storage and returns the quota.
+type PurgedFile struct {
+	Key   string
+	Size  int64
+	Owner int64
+}
+
+func (s *Store) BatchDeleteRaindrops(ctx context.Context, userID, collectionID int64, ids []int64, dangerAll bool, search string) (int, []PurgedFile, error) {
 	if len(ids) == 0 && !dangerAll {
-		return 0, domain.Validation("ids", "nothing selected")
+		return 0, nil, domain.Validation("ids", "nothing selected")
 	}
 	if len(ids) == 0 {
 		all, err := s.allScopeIDs(ctx, userID, collectionID, search)
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		ids = all
 	}
 	if len(ids) == 0 {
-		return 0, nil
+		return 0, nil, nil
 	}
 	items := make([]*domain.Raindrop, 0, len(ids))
 	for _, id := range ids {
 		item, err := s.GetRaindrop(ctx, userID, id)
 		if err != nil {
-			return 0, err
+			return 0, nil, err
+		}
+		// Read access (collaborator/viewer) is not enough to delete: the single
+		// item path checks write access, and batch delete must not be a way
+		// around it.
+		if !s.canWriteRaindrop(ctx, userID, item) {
+			return 0, nil, domain.Forbidden("no write access")
 		}
 		items = append(items, item)
 	}
+	purged := make([]PurgedFile, 0, 2)
 	owners := map[int64]bool{}
 	err := s.InTx(ctx, func(tx pgx.Tx) error {
 		for _, item := range items {
 			if item.CollectionID == -99 {
 				if _, err := tx.Exec(ctx, `DELETE FROM raindrops WHERE id=$1`, item.ID); err != nil {
 					return err
+				}
+				if item.File != nil && item.File.Key != "" {
+					purged = append(purged, PurgedFile{Key: item.File.Key, Size: item.File.Size, Owner: item.User.ID})
 				}
 			} else {
 				if _, err := tx.Exec(ctx, `UPDATE raindrops SET trashed_from_collection_id=collection_id,
@@ -258,12 +276,12 @@ func (s *Store) BatchDeleteRaindrops(ctx context.Context, userID, collectionID i
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	for owner := range owners {
 		_ = s.RefreshStats(ctx, owner)
 	}
-	return len(items), nil
+	return len(items), purged, nil
 }
 
 func (s *Store) loadRaindropTags(ctx context.Context, r *domain.Raindrop) error {

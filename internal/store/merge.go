@@ -18,39 +18,38 @@ func (s *Store) MergeCollections(ctx context.Context, userID, to int64, ids []in
 	if dest.Access.Level < 3 {
 		return 0, domain.Forbidden("no write access to destination")
 	}
+	// Resolve the whole source subtree before opening the transaction: GetCollection
+	// takes its own pooled connection, so calling it from inside InTx can exhaust
+	// MaxConns when several merges run at once.
+	sources := make([][]int64, 0, len(ids))
+	for _, source := range ids {
+		if source == to || source <= 0 {
+			continue
+		}
+		c, err := s.GetCollection(ctx, userID, source)
+		if err != nil {
+			return 0, err
+		}
+		if c.Access.Level != 4 {
+			return 0, domain.Forbidden("only the owner can merge a collection")
+		}
+		subtree := s.descendantIDs(ctx, source)
+		// Merging a collection into one of its own descendants would move the
+		// bookmarks into a collection that is then deleted (and raindrops have no
+		// FK), silently orphaning them while reporting success.
+		for _, id := range subtree {
+			if id == to {
+				return 0, domain.Validation("to", "destination collection is inside a collection being merged")
+			}
+		}
+		sources = append(sources, subtree)
+	}
 	moved := 0
 	err = s.InTx(ctx, func(tx pgx.Tx) error {
 		var maxOrder float64
 		_ = tx.QueryRow(ctx, `SELECT coalesce(max(order_index),0) FROM raindrops
 			WHERE collection_id=$1 AND deleted_at IS NULL`, to).Scan(&maxOrder)
-		for _, source := range ids {
-			if source == to || source <= 0 {
-				continue
-			}
-			c, err := s.GetCollection(ctx, userID, source)
-			if err != nil {
-				return err
-			}
-			if c.Access.Level != 4 {
-				return domain.Forbidden("only the owner can merge a collection")
-			}
-			idsRows, err := tx.Query(ctx, `WITH RECURSIVE tree AS (
-				SELECT id FROM collections WHERE id=$1
-				UNION ALL SELECT c.id FROM collections c JOIN tree t ON c.parent_id=t.id
-			) SELECT id FROM tree`, source)
-			if err != nil {
-				return err
-			}
-			var sourceIDs []int64
-			for idsRows.Next() {
-				var id int64
-				if err := idsRows.Scan(&id); err != nil {
-					idsRows.Close()
-					return err
-				}
-				sourceIDs = append(sourceIDs, id)
-			}
-			idsRows.Close()
+		for _, sourceIDs := range sources {
 			if len(sourceIDs) == 0 {
 				continue
 			}
@@ -76,5 +75,6 @@ func (s *Store) MergeCollections(ctx context.Context, userID, to int64, ids []in
 	if err != nil {
 		return 0, err
 	}
+	invalidateAccessCache(ctx, userID)
 	return moved, s.RefreshStats(ctx, userID)
 }

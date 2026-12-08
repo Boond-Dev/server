@@ -765,3 +765,6 @@ The release is spec-complete only when SPEC §17's nine acceptance criteria each
 one green automated test in this chapter; any criterion resting on a manual check is named in
 the checklist with the person who performed it.
 | `TestDoneURIAllowedDesktopSchemes` / `TestBearerTokenCannotEscalate` | configured `rnio://` accepted, `javascript:`/`data:`/`file:`/`ftp:`/other hosts rejected; `GET /auth/jwt` and `POST /oauth/authorize` with a bearer token return 403 `session_required` |
+| `TestIntegrationMergeRejectsDescendant` | `to` inside a source subtree is 400 and keeps both collections plus their bookmarks; a sibling merge still reports `modified` |
+| `TestIntegrationViewerCannotBatchDelete` | a viewer's `DELETE /raindrops/{collectionId}` is 403 and the bookmark survives (batch delete must write-check per item) |
+| `TestMediaKeyOwnedBy` | `deleteMedia` only removes blobs under the caller's own `<kind>/<userID>/` prefix |
