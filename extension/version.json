@@ -1,6 +1,6 @@
 {
   "upstream": "5.8.6",
-  "boond": "b0.18",
-  "display": "6.8.6-b0.18",
-  "manifest": "6.8.6.18"
+  "boond": "b0.19",
+  "display": "6.8.6-b0.19",
+  "manifest": "6.8.6.19"
 }

@@ -193,3 +193,4 @@ script so it can include icons and locales from the source tree.
 
 
 
+| `popup-probe.cjs` | `/index.html#/account/extension` renders the in-place sign-in form (email, password, submit) with no exceptions |

@@ -3,6 +3,7 @@ import { normalizeURL, isSPA } from '~modules/format/url'
 import Api from '~data/modules/api'
 import debounce from '~modules/format/callback/debounce'
 import * as action from './action'
+import { resolveBoondOrigin } from '~data/constants/app'
 
 const options = {
     divider: '</-rl-/>'
@@ -11,6 +12,9 @@ const options = {
 var items = new Map()
 var loaded = false
 var downloading = null
+// Last request failed because nobody is signed in. Retrying on every tab event
+// would only repeat the same 401, so the API is skipped until a cookie/setup change.
+var signedOut = false
 
 function simplifyURL(url) {
     return normalizeURL(url, {
@@ -44,6 +48,9 @@ export async function load() {
 
 //always downloads
 export async function reload() {
+    // A signed-out background must not hammer the API on every tab event.
+    if (signedOut)
+        return
     if (!downloading)
         downloading = download().finally(()=>{ downloading = null })
     return downloading
@@ -57,6 +64,14 @@ async function download() {
         })) return
     }catch(e){}
 
+    // Nothing to sync yet: a fresh install has no server URL until the setup page
+    // stores one, and requesting it would just log an "Unauthorized" error.
+    let origin = ''
+    try {
+        origin = await resolveBoondOrigin()
+    } catch(e) {}
+    if (!origin) return
+
     let text = ''
 
     try{
@@ -67,8 +82,18 @@ async function download() {
             timeout: 0
         })
     } catch(e) {
-        console.error(e)
+        // 401 is the normal state while the user is not signed in: the badge just
+        // stays empty until the next load (login, tab change, bookmark edit).
+        const unauthorized = e && (e.status == 401 || /unauthorized/i.test(e.message || ''))
+        if (!unauthorized)
+            console.error(e)
+        items = new Map()
+        loaded = false
+        signedOut = unauthorized
+        action.updateBadge()
+        return
     }
+    signedOut = false
 
     if (!text) return;
 
