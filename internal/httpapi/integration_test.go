@@ -1383,3 +1383,93 @@ func TestIntegrationAdminSecurityActions(t *testing.T) {
 		t.Fatalf("session survived revocation: %d", code)
 	}
 }
+
+func TestIntegrationBackupRestoreKeepsRichFields(t *testing.T) {
+	ts, _ := integrationServer(t)
+	c := newClient(t, ts.URL)
+	c.do("POST", "/v1/auth/email/signup", map[string]any{
+		"name": "round", "email": "round@example.com", "password": "password123",
+	}, http.StatusOK)
+	c.do("POST", "/v1/auth/email/login", map[string]any{
+		"email": "round@example.com", "password": "password123",
+	}, http.StatusOK)
+
+	col := c.do("POST", "/v1/collection", map[string]any{"title": "Rich"}, http.StatusOK)
+	cid := int64(col["item"].(map[string]any)["_id"].(float64))
+	reminder := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second).Format(time.RFC3339)
+	c.do("POST", "/v1/raindrop", map[string]any{
+		"link": "https://example.com/rich", "title": "Rich item", "collectionId": cid,
+		"type": "video", "important": true, "order": 7.5,
+		"media":    []map[string]any{{"link": "https://example.com/v.mp4", "type": "video", "width": 640, "height": 360}},
+		"reminder": map[string]any{"date": reminder},
+		"tags":     []string{"keep"},
+	}, http.StatusOK)
+
+	job := c.do("POST", "/v1/backup?wait=1", nil, http.StatusOK)
+	jobID := job["jobId"].(string)
+	res, err := c.http.Get(ts.URL + "/v1/backup/" + jobID + ".zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("backup status=%d", res.StatusCode)
+	}
+
+	imported := c.upload("/v1/import/file", "import", "backup.zip", archive, nil)
+	items := imported["items"].([]any)
+	if len(items) == 0 {
+		t.Fatalf("nothing parsed: %+v", imported)
+	}
+	var found map[string]any
+	var walk func([]any)
+	walk = func(nodes []any) {
+		for _, raw := range nodes {
+			node := raw.(map[string]any)
+			for _, b := range node["bookmarks"].([]any) {
+				bookmark := b.(map[string]any)
+				if bookmark["link"] == "https://example.com/rich" {
+					found = bookmark
+				}
+			}
+			if f, ok := node["folders"].([]any); ok {
+				walk(f)
+			}
+		}
+	}
+	walk(items)
+	if found == nil {
+		t.Fatalf("rich bookmark missing from import: %+v", items)
+	}
+	for key, want := range map[string]any{"type": "video", "important": true, "order": 7.5} {
+		if found[key] != want {
+			t.Fatalf("%s = %v, want %v", key, found[key], want)
+		}
+	}
+	if media, ok := found["media"].([]any); !ok || len(media) != 1 {
+		t.Fatalf("media lost: %+v", found["media"])
+	}
+	if rem, ok := found["reminder"].(map[string]any); !ok || rem["date"] == nil {
+		t.Fatalf("reminder lost: %+v", found["reminder"])
+	}
+
+	// A corrupted backup.json no longer parses: the checksum detects tampering.
+	zr, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tampered []byte
+	for _, f := range zr.File {
+		if f.Name != "backup.json" {
+			continue
+		}
+		rc, _ := f.Open()
+		tampered, _ = io.ReadAll(rc)
+		rc.Close()
+	}
+	tampered = bytes.Replace(tampered, []byte("Rich item"), []byte("Edited item"), 1)
+	if _, err := parseImportFile("backup.json", tampered); err == nil {
+		t.Fatal("tampered backup manifest was accepted")
+	}
+}

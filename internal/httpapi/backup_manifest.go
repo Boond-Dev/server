@@ -82,13 +82,24 @@ func buildBackupManifest(user *domain.User, items []*domain.Raindrop, collection
 	manifest.Counts.Raindrops = len(items)
 	manifest.Counts.Tags = len(manifest.Tags)
 
-	// Hash the document without the checksum field, then attach the digest.
+	// The digest covers the document with the checksum field emptied. Both sides
+	// hash the generic JSON form so the importer can recompute it from a parsed
+	// object.
 	manifest.Checksum = ""
 	raw, err := json.Marshal(manifest)
 	if err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256(raw)
+	var generic map[string]any
+	if err := json.Unmarshal(raw, &generic); err != nil {
+		return nil, err
+	}
+	generic["checksum"] = ""
+	canonical, err := json.Marshal(generic)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(canonical)
 	manifest.Checksum = "sha256:" + hex.EncodeToString(sum[:])
 	return json.MarshalIndent(manifest, "", "  ")
 }

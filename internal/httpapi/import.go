@@ -3,7 +3,9 @@ package httpapi
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -26,11 +28,21 @@ type importBookmark struct {
 	Excerpt    string   `json:"excerpt,omitempty"`
 	Note       string   `json:"note,omitempty"`
 	Cover      string   `json:"cover,omitempty"`
+	Type       string   `json:"type,omitempty"`
 	Important  bool     `json:"important,omitempty"`
+	Broken     bool     `json:"broken,omitempty"`
 	Tags       []string `json:"tags,omitempty"`
 	Created    string   `json:"created,omitempty"`
 	LastUpdate string   `json:"lastUpdate,omitempty"`
 	Highlights []any    `json:"highlights,omitempty"`
+	// Restoring a backup should keep everything the export carried, so clients can
+	// recreate the bookmark as it was rather than as a bare link.
+	Media    []domain.Media   `json:"media,omitempty"`
+	File     *domain.File     `json:"file,omitempty"`
+	Reminder *domain.Reminder `json:"reminder,omitempty"`
+	Order    float64          `json:"order,omitempty"`
+	// Trashed marks items that were in Trash when the backup was taken.
+	Trashed bool `json:"trashed,omitempty"`
 }
 
 type importNode struct {
@@ -413,6 +425,46 @@ func parseImportCSV(data []byte) (*importNode, error) {
 	return root, nil
 }
 
+// verifyBackupChecksum recomputes the sha256 digest the producer embedded. A
+// truncated or hand-edited backup otherwise restores silently as a partial
+// account. Manifests without a checksum (older exports) are accepted as-is.
+func verifyBackupChecksum(m map[string]any) error {
+	raw, ok := m["checksum"].(string)
+	if !ok || raw == "" {
+		return nil
+	}
+	if algo, _ := m["checksumAlgorithm"].(string); algo != "" && !strings.EqualFold(algo, "sha256") {
+		return fmt.Errorf("unsupported checksum algorithm %q", algo)
+	}
+	want := strings.TrimPrefix(raw, "sha256:")
+	got, err := backupChecksum(m)
+	if err != nil {
+		return fmt.Errorf("backup checksum: %w", err)
+	}
+	if !strings.EqualFold(got, want) {
+		return fmt.Errorf("backup checksum mismatch: the file is truncated or was modified")
+	}
+	return nil
+}
+
+// backupChecksum digests a manifest exactly the way the exporter does: hash the
+// document with the checksum field emptied, after a JSON round trip so both sides
+// hash the same generic shape.
+func backupChecksum(m map[string]any) (string, error) {
+	copied := make(map[string]any, len(m))
+	for k, v := range m {
+		copied[k] = v
+	}
+	copied["checksum"] = ""
+	canonical, err := json.Marshal(copied)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(canonical)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// parseImportJSON parses a generic JSON export or a boond.backup.v1 manifest.
 func parseImportJSON(data []byte) (*importNode, error) {
 	var raw any
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -424,6 +476,9 @@ func parseImportJSON(data []byte) (*importNode, error) {
 		parseJSONArray(v, root)
 	case map[string]any:
 		if v["schema"] == backupSchema {
+			if err := verifyBackupChecksum(v); err != nil {
+				return nil, err
+			}
 			return parseBackupJSON(v)
 		}
 		if items, ok := v["items"].([]any); ok {
@@ -629,8 +684,49 @@ func parseJSONBookmark(m map[string]any) (importBookmark, bool) {
 	b := importBookmark{
 		Link: link, Title: stringField(m, "title"), Excerpt: stringField(m, "excerpt"),
 		Note: stringField(m, "note"), Cover: stringField(m, "cover"),
-		Important: boolField(m, "important"),
+		Important: boolField(m, "important"), Broken: boolField(m, "broken"),
+		Type: stringField(m, "type"),
 	}
+	if raw, ok := m["media"].([]any); ok {
+		for _, one := range raw {
+			if media, ok := one.(map[string]any); ok {
+				item := domain.Media{Link: stringField(media, "link"), Type: stringField(media, "type")}
+				if v, ok := media["width"].(float64); ok {
+					item.Width = int(v)
+				}
+				if v, ok := media["height"].(float64); ok {
+					item.Height = int(v)
+				}
+				if item.Link != "" {
+					b.Media = append(b.Media, item)
+				}
+			}
+		}
+	}
+	if file, ok := m["file"].(map[string]any); ok {
+		f := &domain.File{Name: stringField(file, "name"), Type: stringField(file, "type"), Key: stringField(file, "key")}
+		if v, ok := file["size"].(float64); ok {
+			f.Size = int64(v)
+		}
+		if f.Name != "" || f.Key != "" {
+			b.File = f
+		}
+	}
+	if reminder, ok := m["reminder"].(map[string]any); ok {
+		if date := normalizeImportTime(stringField(reminder, "date")); date != "" {
+			if parsed, err := time.Parse(time.RFC3339Nano, date); err == nil {
+				b.Reminder = &domain.Reminder{Date: &domain.Time{Time: parsed}}
+			} else if parsed, err := time.Parse(time.RFC3339, date); err == nil {
+				b.Reminder = &domain.Reminder{Date: &domain.Time{Time: parsed}}
+			}
+		}
+	}
+	if order, ok := m["order"].(float64); ok {
+		b.Order = order
+	}
+	// Items that were in Trash keep that state so a restore is faithful; the
+	// collection itself is dropped because Trash is per account.
+	b.Trashed = int64Field(m, "collectionId") == -99
 	if b.Excerpt == "" && b.Note != "" && stringField(m, "excerpt") == "" {
 		// Backwards compatibility with JSON exports that used "note" for
 		// the description field.
