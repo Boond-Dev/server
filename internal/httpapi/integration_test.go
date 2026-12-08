@@ -684,6 +684,13 @@ func TestIntegrationHTTPExportBackup(t *testing.T) {
 			if err != nil || len(zr.File) < 3 {
 				t.Fatalf("zip invalid: %v files=%d", err, len(zr.File))
 			}
+			// Re-importing our own export used to parse manifest.json ({"count":N})
+			// as a backup manifest and import nothing at all.
+			again := c.upload("/v1/import/file", "import", "export.zip", body, nil)
+			counts := again["count"].(map[string]any)
+			if counts["bookmarks"].(float64) != 1 {
+				t.Fatalf("re-import of own export lost bookmarks: %+v", counts)
+			}
 		}
 	}
 
@@ -1155,5 +1162,74 @@ func TestIntegrationViewerCannotBatchDelete(t *testing.T) {
 	got := ownerClient.do("GET", fmt.Sprintf("/v1/raindrop/%d", rid), nil, http.StatusOK)
 	if got["item"] == nil {
 		t.Fatalf("bookmark deleted by viewer: %+v", got)
+	}
+}
+
+func TestIntegrationBackupIncludesTrash(t *testing.T) {
+	ts, _ := integrationServer(t)
+	c := newClient(t, ts.URL)
+	c.do("POST", "/v1/auth/email/signup", map[string]any{
+		"name": "backupuser", "email": "backup@example.com", "password": "password123",
+	}, http.StatusOK)
+	c.do("POST", "/v1/auth/email/login", map[string]any{
+		"email": "backup@example.com", "password": "password123",
+	}, http.StatusOK)
+
+	col := c.do("POST", "/v1/collection", map[string]any{"title": "Keep"}, http.StatusOK)
+	cid := int64(col["item"].(map[string]any)["_id"].(float64))
+	drop := c.do("POST", "/v1/raindrop", map[string]any{
+		"link": "https://example.com/deleted", "title": "Deleted drop", "collectionId": cid,
+	}, http.StatusOK)
+	rid := int64(drop["item"].(map[string]any)["_id"].(float64))
+	// Move it to Trash; it must still reach the backup.
+	c.do("DELETE", fmt.Sprintf("/v1/raindrop/%d", rid), nil, http.StatusOK)
+
+	job := c.do("POST", "/v1/backup?wait=1", nil, http.StatusOK)
+	jobID, _ := job["jobId"].(string)
+	if jobID == "" {
+		t.Fatalf("backup job=%+v", job)
+	}
+
+	res, err := c.http.Get(ts.URL + "/v1/backup/" + jobID + ".zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("download status=%d body=%s", res.StatusCode, body)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest []byte
+	for _, f := range zr.File {
+		if f.Name == "backup.json" {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest, _ = io.ReadAll(rc)
+			rc.Close()
+		}
+	}
+	if len(manifest) == 0 {
+		t.Fatal("backup.json missing from archive")
+	}
+	var parsed struct {
+		Raindrops []map[string]any `json:"raindrops"`
+	}
+	if err := json.Unmarshal(manifest, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, item := range parsed.Raindrops {
+		if item["link"] == "https://example.com/deleted" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("trashed bookmark missing from backup: %s", manifest)
 	}
 }

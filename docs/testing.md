@@ -768,3 +768,6 @@ the checklist with the person who performed it.
 | `TestIntegrationMergeRejectsDescendant` | `to` inside a source subtree is 400 and keeps both collections plus their bookmarks; a sibling merge still reports `modified` |
 | `TestIntegrationViewerCannotBatchDelete` | a viewer's `DELETE /raindrops/{collectionId}` is 403 and the bookmark survives (batch delete must write-check per item) |
 | `TestMediaKeyOwnedBy` | `deleteMedia` only removes blobs under the caller's own `<kind>/<userID>/` prefix |
+| `TestParseBackupJSONRejectsCycles` / `TestParseBackupJSONRejectsExcessiveDepth` / `TestCollectImportCountsStopsOnCycle` | duplicate ids, self-parent and cyclic parent links are 422; a node wired to itself cannot recurse forever |
+| `TestLooksLikeBackupManifest` | the plain export `manifest.json` (`{"count":N}`) is not treated as a backup |
+| `TestIntegrationBackupIncludesTrash` | a bookmark moved to Trash still appears in the generated `backup.json` |

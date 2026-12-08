@@ -176,6 +176,12 @@ func parseImportZip(data []byte) (*importNode, error) {
 				if err != nil {
 					return nil, err
 				}
+				// The server's own /export ZIP writes manifest.json = {"count":N},
+				// which parses to an empty tree. Only trust a manifest.json that
+				// actually holds a backup, otherwise keep looking for HTML/CSV.
+				if preferred == "manifest.json" && !looksLikeBackupManifest(body) {
+					continue
+				}
 				return parseImportFileDepth(f.Name, body, 1)
 			}
 		}
@@ -431,45 +437,76 @@ func parseImportJSON(data []byte) (*importNode, error) {
 	return root, nil
 }
 
+// looksLikeBackupManifest reports whether a JSON member is a real backup rather
+// than the {"count":N} summary written by the plain export.
+func looksLikeBackupManifest(body []byte) bool {
+	var probe struct {
+		Collections json.RawMessage `json:"collections"`
+		Raindrops   json.RawMessage `json:"raindrops"`
+	}
+	if err := json.Unmarshal(body, &probe); err != nil {
+		return false
+	}
+	for _, raw := range [][]byte{probe.Collections, probe.Raindrops} {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) > 0 && trimmed[0] == '[' {
+			return true
+		}
+	}
+	return false
+}
+
 // parseBackupJSON restores a boond.backup.v1 manifest. It rebuilds the
 // collection tree from parentId links and attaches each raindrop to its
 // collection, preserving metadata that plain Netscape HTML cannot represent.
+//
+// Duplicate ids and cyclic parent links are rejected: a node that is its own
+// ancestor turns the tree into a graph, and every recursive walk over it (the
+// counts below, the client's creation pass) would loop until the Go stack is
+// exhausted, which is a fatal runtime error rather than a recoverable panic.
 func parseBackupJSON(m map[string]any) (*importNode, error) {
 	root := &importNode{Title: "Imported", Folders: []*importNode{}, Bookmarks: []importBookmark{}}
-	nodes := map[int64]*importNode{}
+	cols, _ := m["collections"].([]any)
+	nodes := make(map[int64]*importNode, len(cols))
+	parents := make(map[int64]int64, len(cols))
+	order := make([]int64, 0, len(cols))
 
-	if cols, ok := m["collections"].([]any); ok {
-		for _, raw := range cols {
-			c, ok := raw.(map[string]any)
-			if !ok {
-				continue
-			}
-			id := int64Field(c, "_id")
-			if id == 0 {
-				id = int64Field(c, "id")
-			}
-			n := &importNode{Title: stringField(c, "title"), Folders: []*importNode{}, Bookmarks: []importBookmark{}}
-			if n.Title == "" {
-				n.Title = "Imported"
-			}
-			nodes[id] = n
+	for _, raw := range cols {
+		c, ok := raw.(map[string]any)
+		if !ok {
+			continue
 		}
-		for _, raw := range cols {
-			c, ok := raw.(map[string]any)
-			if !ok {
-				continue
-			}
-			id := int64Field(c, "_id")
-			if id == 0 {
-				id = int64Field(c, "id")
-			}
-			parentID := int64Field(c, "parentId")
-			if parent, ok := nodes[parentID]; ok && parentID != 0 {
-				parent.Folders = append(parent.Folders, nodes[id])
-			} else {
-				root.Folders = append(root.Folders, nodes[id])
-			}
+		id := int64Field(c, "_id")
+		if id == 0 {
+			id = int64Field(c, "id")
 		}
+		n := &importNode{Title: stringField(c, "title"), Folders: []*importNode{}, Bookmarks: []importBookmark{}}
+		if n.Title == "" {
+			n.Title = "Imported"
+		}
+		if id == 0 {
+			// Without an id it can never be a parent, so keep it top-level.
+			root.Folders = append(root.Folders, n)
+			continue
+		}
+		if _, dup := nodes[id]; dup {
+			return nil, fmt.Errorf("backup has duplicate collection id %d", id)
+		}
+		nodes[id] = n
+		parents[id] = int64Field(c, "parentId")
+		order = append(order, id)
+	}
+	if err := validateImportParents(parents); err != nil {
+		return nil, err
+	}
+	for _, id := range order {
+		parentID := parents[id]
+		parent, ok := nodes[parentID]
+		if !ok || parentID == 0 {
+			root.Folders = append(root.Folders, nodes[id])
+			continue
+		}
+		parent.Folders = append(parent.Folders, nodes[id])
 	}
 
 	if drops, ok := m["raindrops"].([]any); ok {
@@ -491,6 +528,32 @@ func parseBackupJSON(m map[string]any) (*importNode, error) {
 		}
 	}
 	return root, nil
+}
+
+// maxImportDepth bounds both the parent chain and folder nesting. Real exports
+// are a handful of levels deep; anything deeper is a malformed or hostile file.
+const maxImportDepth = 128
+
+func validateImportParents(parents map[int64]int64) error {
+	for start := range parents {
+		seen := map[int64]bool{start: true}
+		current := start
+		for depth := 0; ; depth++ {
+			parent, ok := parents[current]
+			if !ok || parent == 0 {
+				break
+			}
+			if seen[parent] {
+				return fmt.Errorf("backup collection tree contains a cycle")
+			}
+			seen[parent] = true
+			current = parent
+			if depth >= maxImportDepth {
+				return fmt.Errorf("backup collection tree is too deep")
+			}
+		}
+	}
+	return nil
 }
 
 func int64Field(m map[string]any, key string) int64 {
@@ -630,7 +693,11 @@ func parseENEX(data []byte) (*importNode, error) {
 }
 
 func collectImportCounts(n *importNode, c *importCounts) {
-	if n == nil {
+	collectImportCountsDepth(n, c, 0)
+}
+
+func collectImportCountsDepth(n *importNode, c *importCounts, depth int) {
+	if n == nil || depth > maxImportDepth {
 		return
 	}
 	c.Folders++
@@ -644,7 +711,7 @@ func collectImportCounts(n *importNode, c *importCounts) {
 	}
 	c.Tags += len(tags)
 	for _, f := range n.Folders {
-		collectImportCounts(f, c)
+		collectImportCountsDepth(f, c, depth+1)
 	}
 }
 

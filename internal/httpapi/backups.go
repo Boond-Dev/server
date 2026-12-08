@@ -119,6 +119,14 @@ func (s *Server) fillBackup(ctx context.Context, u *domain.User, b *domain.Backu
 	if err != nil {
 		return fail(err)
 	}
+	// Collection 0 covers real collections and Unsorted but not Trash (-99), so
+	// an accidentally deleted bookmark could never be recovered from a backup.
+	// The manifest keeps trashedFromCollectionId, so restoring still works.
+	trash, err := s.store.ExportRaindrops(ctx, u.ID, -99, "", "sort", nil)
+	if err != nil {
+		return fail(err)
+	}
+	items = append(items, trash...)
 	collections, err := s.store.ExportCollections(ctx, u.ID)
 	if err != nil {
 		return fail(err)
