@@ -16,7 +16,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
 
 # Alpine is used instead of a distroless base so the admin console can run
 # pg_dump for on-demand database archives.
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates postgresql-client \
     && addgroup -g 65532 -S nonroot \
     && adduser -u 65532 -S -G nonroot -h /data nonroot
