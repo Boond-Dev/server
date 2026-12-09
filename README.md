@@ -222,6 +222,16 @@ delivery, broken-link checks, rendered-content search, and social sign-in remain
 deferred; Dropbox/GDrive/OneDrive destinations are still pending.
 See [`PROGRESS.md`](PROGRESS.md) for the running log.
 
+## License
+
+Boond is released under the [MIT license](LICENSE).
+
+The browser extension and the web client are derived from the MIT-licensed
+[Raindrop.io client](https://github.com/raindropio/app), so their distributions keep
+the upstream copyright notice alongside Boond's. Bundled third-party assets keep
+their own licenses; see [`web/LICENSE.md`](web/LICENSE.md) and
+[`internal/icons/assets/i8.LICENSE.md`](internal/icons/assets/i8.LICENSE.md).
+
 
 
 
