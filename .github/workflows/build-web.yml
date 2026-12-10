@@ -34,32 +34,64 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Validate tags
+      - name: Resolve image tags
+        id: meta
         env:
-          RAW_TAGS: ${{ github.event_name == 'workflow_dispatch' && inputs.tags || github.ref_name }}
+          RAW_TAGS: ${{ github.event_name == 'workflow_dispatch' && inputs.tags || '' }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          if [[ -z "${RAW_TAGS// /}" ]]; then
-            echo "tags input must not be empty" >&2
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          if [[ -z "$VERSION" ]]; then
+            echo "VERSION file is empty" >&2
             exit 1
           fi
-          IFS=',' read -ra TAG_ARRAY <<< "$RAW_TAGS"
-          first_tag=""
-          for tag in "${TAG_ARRAY[@]}"; do
+          VERSION_TAG="v${VERSION}"
+
+          # This workflow also fires for web-v* tags; the image tag drops the prefix
+          # so server and web always share the same version tag.
+          if [[ "$EVENT_NAME" = "push" ]]; then
+            REF_TAG="${REF_NAME#web-}"
+            if [[ "$REF_TAG" != "$VERSION_TAG" ]]; then
+              echo "tag $REF_NAME does not match VERSION ($VERSION_TAG); bump VERSION first" >&2
+              exit 1
+            fi
+          fi
+
+          # Always publish the version tag AND latest, whatever the caller asked
+          # for, so latest can never be left pointing at an old commit.
+          TAGS=("$VERSION_TAG" "latest")
+          IFS=',' read -ra EXTRA <<< "${RAW_TAGS:-}"
+          for tag in "${EXTRA[@]}"; do
             tag="$(echo "$tag" | xargs)"
-            [[ -z "$tag" ]] && continue
+            if [[ -z "$tag" ]]; then
+              continue
+            fi
             if [[ ! "$tag" =~ ^[A-Za-z0-9_.-]+$ ]]; then
               echo "invalid tag: $tag" >&2
               exit 1
             fi
-            if [[ -z "$first_tag" ]]; then
-              first_tag="$tag"
+            seen=""
+            for existing in "${TAGS[@]}"; do
+              if [[ "$existing" = "$tag" ]]; then
+                seen="yes"
+              fi
+            done
+            if [[ -z "$seen" ]]; then
+              TAGS+=("$tag")
             fi
           done
-          if [[ -z "$first_tag" ]]; then
-            echo "tags input contained no usable tags" >&2
-            exit 1
-          fi
-          echo "IMAGE_VERSION=$first_tag" >> "$GITHUB_ENV"
+
+          ALL_TAGS=""
+          for tag in "${TAGS[@]}"; do
+            if [[ -n "$ALL_TAGS" ]]; then
+              ALL_TAGS="$ALL_TAGS,"
+            fi
+            ALL_TAGS="${ALL_TAGS}ghcr.io/${IMAGE_NAME}:${tag}"
+          done
+          echo "tags=$ALL_TAGS" >> "$GITHUB_OUTPUT"
+          echo "IMAGE_VERSION=$VERSION_TAG" >> "$GITHUB_ENV"
+          echo "Resolved tags: $ALL_TAGS"
 
       - name: Build metadata
         run: |
@@ -77,25 +109,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Generate tags
-        id: meta
-        env:
-          RAW_TAGS: ${{ github.event_name == 'workflow_dispatch' && inputs.tags || github.ref_name }}
-        run: |
-          IFS=',' read -ra TAG_ARRAY <<< "$RAW_TAGS"
-          ALL_TAGS=""
-          for tag in "${TAG_ARRAY[@]}"; do
-            tag=$(echo "$tag" | xargs)
-            [[ -z "$tag" ]] && continue
-            if [[ -n "$ALL_TAGS" ]]; then
-              ALL_TAGS="$ALL_TAGS,"
-            fi
-            ALL_TAGS="${ALL_TAGS}ghcr.io/${IMAGE_NAME}:${tag}"
-          done
-          echo "tags=$ALL_TAGS" >> "$GITHUB_OUTPUT"
-          echo "Generated tags: $ALL_TAGS"
-
+      # A registry-side token fetch can fail transiently after the layers upload;
+      # the cache makes the retry cheap. Keep the retry in sync with the step above.
       - name: Build and push web image
+        id: build
+        continue-on-error: true
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: web
@@ -115,6 +133,35 @@ jobs:
             org.opencontainers.image.created=${{ env.BUILD_DATE }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Retry web build and push after a registry error
+        if: steps.build.outcome == 'failure'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: web
+          file: web/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          provenance: true
+          sbom: true
+          labels: |
+            org.opencontainers.image.title=boond-site
+            org.opencontainers.image.description=Self-hosted Raindrop-compatible web client for Boond
+            org.opencontainers.image.url=${{ env.REPO_URL }}
+            org.opencontainers.image.source=${{ env.REPO_URL }}
+            org.opencontainers.image.revision=${{ env.REPO_COMMIT }}
+            org.opencontainers.image.version=${{ env.IMAGE_VERSION }}
+            org.opencontainers.image.created=${{ env.BUILD_DATE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify pushed manifests
+        run: |
+          for ref in $(echo "${{ steps.meta.outputs.tags }}" | tr ',' ' '); do
+            docker buildx imagetools inspect "$ref" > /dev/null
+            echo "verified $ref"
+          done
 
       - name: Summary
         run: |

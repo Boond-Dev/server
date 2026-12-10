@@ -59,32 +59,64 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Validate tags
+      - name: Resolve image tags
+        id: meta
         env:
-          RAW_TAGS: ${{ github.event_name == 'workflow_dispatch' && inputs.tags || github.ref_name }}
+          RAW_TAGS: ${{ github.event_name == 'workflow_dispatch' && inputs.tags || '' }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          if [[ -z "${RAW_TAGS// /}" ]]; then
-            echo "tags input must not be empty" >&2
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          if [[ -z "$VERSION" ]]; then
+            echo "VERSION file is empty" >&2
             exit 1
           fi
-          IFS=',' read -ra TAG_ARRAY <<< "$RAW_TAGS"
-          first_tag=""
-          for tag in "${TAG_ARRAY[@]}"; do
+          VERSION_TAG="v${VERSION}"
+
+          # A tag push must agree with the VERSION in the tree, so a release can
+          # never publish a tag that names a different version than the code.
+          if [[ "$EVENT_NAME" = "push" ]]; then
+            if [[ "$REF_NAME" != "$VERSION_TAG" ]]; then
+              echo "tag $REF_NAME does not match VERSION ($VERSION_TAG); bump VERSION first" >&2
+              exit 1
+            fi
+          fi
+
+          # Every build publishes the version tag AND latest. A caller can add
+          # extra tags, but can no longer drop either of these: dispatching with
+          # only "latest" used to leave latest pointing at an old commit.
+          TAGS=("$VERSION_TAG" "latest")
+          IFS=',' read -ra EXTRA <<< "${RAW_TAGS:-}"
+          for tag in "${EXTRA[@]}"; do
             tag="$(echo "$tag" | xargs)"
-            [[ -z "$tag" ]] && continue
+            if [[ -z "$tag" ]]; then
+              continue
+            fi
             if [[ ! "$tag" =~ ^[A-Za-z0-9_.-]+$ ]]; then
               echo "invalid tag: $tag" >&2
               exit 1
             fi
-            if [[ -z "$first_tag" ]]; then
-              first_tag="$tag"
+            seen=""
+            for existing in "${TAGS[@]}"; do
+              if [[ "$existing" = "$tag" ]]; then
+                seen="yes"
+              fi
+            done
+            if [[ -z "$seen" ]]; then
+              TAGS+=("$tag")
             fi
           done
-          if [[ -z "$first_tag" ]]; then
-            echo "tags input contained no usable tags" >&2
-            exit 1
-          fi
-          echo "IMAGE_VERSION=$first_tag" >> "$GITHUB_ENV"
+
+          ALL_TAGS=""
+          for tag in "${TAGS[@]}"; do
+            if [[ -n "$ALL_TAGS" ]]; then
+              ALL_TAGS="$ALL_TAGS,"
+            fi
+            ALL_TAGS="${ALL_TAGS}ghcr.io/${IMAGE_NAME}:${tag}"
+          done
+          echo "tags=$ALL_TAGS" >> "$GITHUB_OUTPUT"
+          echo "IMAGE_VERSION=$VERSION_TAG" >> "$GITHUB_ENV"
+          echo "Resolved tags: $ALL_TAGS"
 
       - name: Build metadata
         run: |
@@ -120,25 +152,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Generate tags
-        id: meta
-        env:
-          RAW_TAGS: ${{ github.event_name == 'workflow_dispatch' && inputs.tags || github.ref_name }}
-        run: |
-          IFS=',' read -ra TAG_ARRAY <<< "$RAW_TAGS"
-          ALL_TAGS=""
-          for tag in "${TAG_ARRAY[@]}"; do
-            tag=$(echo "$tag" | xargs)
-            [[ -z "$tag" ]] && continue
-            if [[ -n "$ALL_TAGS" ]]; then
-              ALL_TAGS="$ALL_TAGS,"
-            fi
-            ALL_TAGS="${ALL_TAGS}ghcr.io/${IMAGE_NAME}:${tag}"
-          done
-          echo "tags=$ALL_TAGS" >> "$GITHUB_OUTPUT"
-          echo "Generated tags: $ALL_TAGS"
-
+      # A registry-side token fetch can fail transiently right after layers are
+      # uploaded (seen: "failed to fetch oauth token: unavailable"). The layers are
+      # already in the cache, so a retry costs seconds instead of a whole rebuild.
       - name: Build and push Docker image
+        id: build
+        continue-on-error: true
         # v5 branch commit
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
@@ -163,6 +182,43 @@ jobs:
             org.opencontainers.image.created=${{ env.BUILD_DATE }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Keep this in sync with the step above: only the id/name differ.
+      - name: Retry build and push after a registry error
+        if: steps.build.outcome == 'failure'
+        # v5 branch commit
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          file: ./${{ steps.dockerfile.outputs.path }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            VERSION=${{ env.IMAGE_VERSION }}
+            COMMIT=${{ env.REPO_COMMIT }}
+            BUILD_DATE=${{ env.BUILD_DATE }}
+          provenance: true
+          sbom: true
+          labels: |
+            org.opencontainers.image.title=boond
+            org.opencontainers.image.description=A self-hostable, clean-room Raindrop.io-compatible server
+            org.opencontainers.image.url=${{ env.REPO_URL }}
+            org.opencontainers.image.source=${{ env.REPO_URL }}
+            org.opencontainers.image.revision=${{ env.REPO_COMMIT }}
+            org.opencontainers.image.version=${{ env.IMAGE_VERSION }}
+            org.opencontainers.image.created=${{ env.BUILD_DATE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Prove every tag the run promised is actually readable from the registry,
+      # including latest, instead of trusting that the push half-succeeded.
+      - name: Verify pushed manifests
+        run: |
+          for ref in $(echo "${{ steps.meta.outputs.tags }}" | tr ',' ' '); do
+            docker buildx imagetools inspect "$ref" > /dev/null
+            echo "verified $ref"
+          done
 
       - name: Summary
         run: |

@@ -6,8 +6,8 @@ This repository ships **both** a server image and a web image from the same comm
 Follow this every time, without being asked:
 
 1. **Version**
-   - The latest built release is **v0.16.20** (server and web).
-   - The next build must be **v0.16.21**, then **v0.16.22**, **v0.16.23**, ...
+   - The latest built release is **v0.16.21** (server and web).
+   - The next build must be **v0.16.22**, then **v0.16.23**, **v0.16.24**, ...
    - Every commit advances `VERSION` by one patch within the current series, so each
      commit names the version it ships as.
    - Never reuse a version tag. Never silently fall back to `latest` only.
@@ -27,9 +27,14 @@ Follow this every time, without being asked:
 3. **Build both images with the same version**
    - Server: `.github/workflows/build-push.yml`
    - Web: `.github/workflows/build-web.yml`
-   - Dispatch both with `tags=vX.Y.Z,latest`, using the next version (currently `v0.16.21`).
+   - Dispatch both with `tags=vX.Y.Z,latest`, using the next version (currently `v0.16.22`).
+   - Both workflows resolve tags themselves: they always publish `v<VERSION>` and
+     `latest`, whatever the input says, and fail a tag push whose ref disagrees with
+     the `VERSION` file. Extra tags in the input are kept, never substituted.
    - Wait for both workflow runs to finish successfully.
-   - Verify both the version tag and `latest` manifests were pushed.
+   - Verify both the version tag and `latest` manifests were pushed, and that the two
+     digests match for the same commit. `latest` silently drifting is what broke
+     v0.16.18-v0.16.20 (only the web image had been dispatched with both tags).
 
 4. **Record the release**
    - Load the `boond-release-notes` skill before writing or editing GitHub release notes.
