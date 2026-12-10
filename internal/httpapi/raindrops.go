@@ -162,6 +162,7 @@ func (s *Server) createRaindrops(w http.ResponseWriter, r *http.Request) {
 		for i, item := range created {
 			if i < len(body.Items) && body.Items[i].input().PlayParse {
 				s.scheduleArchive(u.ID, item.ID, item.Link)
+				s.scheduleMetadataEnrich(u.ID, item.ID, item.Link)
 			}
 		}
 	}
@@ -210,6 +211,10 @@ func (s *Server) createRaindrop(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.input().PlayParse {
 		s.scheduleArchive(u.ID, item.ID, item.Link)
+		// The client only guarantees a title; the description, cover, media and
+		// type come from the page. Fill them in the background without touching
+		// anything the client already sent.
+		s.scheduleMetadataEnrich(u.ID, item.ID, item.Link)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"result": true, "item": item})
 }
@@ -240,6 +245,10 @@ func (s *Server) updateRaindrop(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.input().PlayParse {
 		s.scheduleArchive(u.ID, item.ID, item.Link)
+		// The client only guarantees a title; the description, cover, media and
+		// type come from the page. Fill them in the background without touching
+		// anything the client already sent.
+		s.scheduleMetadataEnrich(u.ID, item.ID, item.Link)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"result": true, "item": item})
 }

@@ -29,17 +29,71 @@ func (s *Server) parseURL(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"result": true, "error": "invalid_url", "errorMessage": err.Error()})
 		return
 	}
-	title := norm.Domain
-	if u, err := url.Parse(norm.Link); err == nil {
-		if base := strings.TrimPrefix(u.Path, "/"); base != "" {
-			title = strings.ReplaceAll(base, "-", " ")
-			title = strings.ReplaceAll(title, "_", " ")
-		}
+	meta := s.fetchPageMetadata(r.Context(), norm.Link)
+	// Fall back to a title derived from the path when the page could not be read
+	// (offline, bot wall, non-HTML), so the client always gets something usable.
+	title := meta.Title
+	if title == "" {
+		title = pathTitle(norm.Link)
+	}
+	canonical := norm.Link
+	if meta.Canonical != "" {
+		canonical = meta.Canonical
+	}
+	media := []any{}
+	for _, m := range meta.Media {
+		media = append(media, map[string]any{"link": m.Link, "type": m.Type})
+	}
+	itemType := meta.Type
+	if itemType == "" {
+		itemType = "link"
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"result": true, "item": map[string]any{
-		"title": title, "excerpt": "", "media": []any{}, "type": "link",
-		"parser": "local", "meta": map[string]any{"possibleArticle": false, "canonical": norm.Link, "tags": []string{}},
+		"title": title, "excerpt": meta.Excerpt, "media": media, "type": itemType,
+		"parser": "local",
+		"meta": map[string]any{
+			"possibleArticle": meta.PossibleArticle,
+			"canonical":       canonical,
+			"tags":            []string{},
+		},
 	}})
+}
+
+// pathTitle is the last-resort title used when a page cannot be fetched.
+func pathTitle(link string) string {
+	title := ""
+	if u, err := url.Parse(link); err == nil {
+		title = strings.TrimPrefix(u.Path, "/")
+		title = strings.ReplaceAll(title, "-", " ")
+		title = strings.ReplaceAll(title, "_", " ")
+	}
+	if title == "" {
+		if u, err := url.Parse(link); err == nil {
+			title = u.Hostname()
+		}
+	}
+	return title
+}
+
+// fetchPageMetadata loads a page with the SSRF-safe fetcher and parses its tags.
+// Errors are not fatal: callers fall back to URL-derived values.
+func (s *Server) fetchPageMetadata(ctx context.Context, link string) pageMetadata {
+	if _, err := archive.ValidatePublicURL(link); err != nil {
+		return pageMetadata{}
+	}
+	body, contentType, err := archive.Fetch(ctx, link, maxMetadataBody, 8*time.Second)
+	if err != nil || len(body) == 0 {
+		return pageMetadata{}
+	}
+	if contentType != "" && !isHTMLContentType(contentType) {
+		return pageMetadata{}
+	}
+	return parsePageMetadata(body, link)
+}
+
+func isHTMLContentType(ct string) bool {
+	ct = strings.ToLower(strings.TrimSpace(ct))
+	return ct == "" || strings.Contains(ct, "text/html") || strings.Contains(ct, "application/xhtml")
 }
 
 func (s *Server) iframeable(w http.ResponseWriter, r *http.Request) {

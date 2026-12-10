@@ -256,7 +256,7 @@ validation failure, and the listed special cases.
 | `GET /raindrops/{collectionId}/export.{format}`, `/filters` | content types; filename; 413; alias parity |
 | `GET/PUT/DELETE /tags/{collectionId}`, `DELETE /tag`, `GET /tags/recent` | counts, sorts, rename/merge/delete, nested, legacy alias |
 | `GET /filters/{collectionId}` | flat shape; eight count objects always; search respected |
-| `GET /import/url/parse` | fallback item with `error` and `result:true`; type detection |
+| `GET /import/url/parse` | real page fetch: OpenGraph/Twitter/JSON-LD extraction, site-name title cleanup, description tail cleanup, `og:type`/`@type` mapping; path-derived title and empty excerpt when the fetch fails |
 | `GET/POST /import/url/exists`, `_iframeable` | `ids` + `duplicates`; `duplicates[].link` = input URL; ids oldest-first; 1000 cap; boolean result |
 | `PUT /import/file` (POST alias) | 300 MB; 100k nodes; 120 s; 422 `file_invalid`; tree + counts |
 | `GET /backups`, `GET /backup`, `GET /backup/{id}.{format}` | newest first; text/plain vs JSON; owner-only; traversal-safe |

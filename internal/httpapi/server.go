@@ -39,26 +39,29 @@ const (
 )
 
 type Server struct {
-	cfg          config.Config
-	store        *store.Store
-	blobs        *blob.Local
-	log          *slog.Logger
-	router       http.Handler
-	limiter      *limiter
-	trusted      []*net.IPNet
-	mailer       *mailer.Mailer
-	s3           *s3backup.Client
-	iconMu       sync.Mutex
-	iconCache    map[string]iconCacheEntry
-	imageSlots   chan struct{}
-	backupSlots  chan struct{}
-	archiveJobs  chan archiveJob
-	archiveOnce  sync.Once
-	archiveMu    sync.Mutex
-	archiveUsers map[int64]int
-	// last_session_touch throttles the per-request last_seen_at write.
-	touchMu   sync.Mutex
-	touchedAt map[string]time.Time
+	cfg           config.Config
+	store         *store.Store
+	blobs         *blob.Local
+	log           *slog.Logger
+	router        http.Handler
+	limiter       *limiter
+	trusted       []*net.IPNet
+	mailer        *mailer.Mailer
+	s3            *s3backup.Client
+	iconMu        sync.Mutex
+	iconCache     map[string]iconCacheEntry
+	imageSlots    chan struct{}
+	backupSlots   chan struct{}
+	archiveJobs   chan archiveJob
+	archiveOnce   sync.Once
+	archiveMu     sync.Mutex
+	archiveUsers  map[int64]int
+	metadataJobs  chan metadataJob
+	metadataOnce  sync.Once
+	metadataMu    sync.Mutex
+	metadataUsers map[int64]int
+	touchMu       sync.Mutex
+	touchedAt     map[string]time.Time
 }
 
 type limiter struct {
@@ -83,13 +86,15 @@ func New(cfg config.Config, st *store.Store, log *slog.Logger) *Server {
 	}
 	s := &Server{
 		cfg: cfg, store: st, log: log, s3: s3,
-		limiter:      &limiter{windows: map[string]*window{}, limit: cfg.RateLimitPerMin},
-		mailer:       mailer.New(cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPUsername, cfg.SMTPPassword, cfg.SMTPFrom, cfg.SMTPImplicitTLS, cfg.SMTPStartTLS),
-		iconCache:    map[string]iconCacheEntry{},
-		imageSlots:   make(chan struct{}, 2),
-		backupSlots:  make(chan struct{}, 1),
-		archiveJobs:  make(chan archiveJob, 4096),
-		archiveUsers: map[int64]int{},
+		limiter:       &limiter{windows: map[string]*window{}, limit: cfg.RateLimitPerMin},
+		mailer:        mailer.New(cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPUsername, cfg.SMTPPassword, cfg.SMTPFrom, cfg.SMTPImplicitTLS, cfg.SMTPStartTLS),
+		iconCache:     map[string]iconCacheEntry{},
+		imageSlots:    make(chan struct{}, 2),
+		backupSlots:   make(chan struct{}, 1),
+		archiveJobs:   make(chan archiveJob, 4096),
+		archiveUsers:  map[int64]int{},
+		metadataJobs:  make(chan metadataJob, 512),
+		metadataUsers: map[int64]int{},
 	}
 	for _, raw := range cfg.TrustedProxies {
 		if _, network, err := net.ParseCIDR(raw); err == nil {

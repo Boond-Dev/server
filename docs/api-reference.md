@@ -919,14 +919,30 @@ Query `url`. Response as SPEC §8.9. Always HTTP 200 with `result:true`, even on
 failure, including `error` and `errorMessage`. This is the only endpoint where
 `result:true` coexists with `error`.
 
+The page is fetched through the SSRF-safe fetcher (public hosts only, 512 KiB, 8 s)
+and parsed for OpenGraph/Twitter tags, plain `description`, JSON-LD, and
+`<link rel=canonical>`. The title has a leading `"<site> - "` and a trailing
+`" · <site>"` removed; the description loses a trailing `" - <x>"` when `<x>` also
+appears in the title (GitHub appends `- owner/repo`). `type` comes from `og:type` or
+the JSON-LD `@type` and falls back to `link`.
+
+When the page cannot be read (offline, bot wall, non-HTML), the endpoint still
+returns the same shape with a title derived from the URL path and an empty
+`excerpt`, so callers always have something usable.
+
+The same parser runs in the background for `pleaseParse` on create and update. It
+only fills fields that are still empty, so a title, description, cover, media or
+type supplied by the client or the user is never overwritten, and it bumps
+`last_action` only when something actually changed.
+
 Examples:
 
 ```json
-{"item":{"title":"Example","excerpt":"…","media":[{"type":"image","link":"…"}],"type":"article","meta":{"possibleArticle":true,"canonical":"https://example.com/","site":"Example","tags":[]}},"result":true}
+{"item":{"title":"Example","excerpt":"…","media":[{"type":"image","link":"…"}],"type":"article","parser":"local","meta":{"possibleArticle":true,"canonical":"https://example.com/","tags":[]}},"result":true}
 ```
 
 ```json
-{"error":"not_found","errorMessage":"url_status_404","item":{"title":"https://example.com/x","excerpt":"","media":[{"link":"<screenshot>"}],"type":"link","parser":"local","meta":{"possibleArticle":false,"tags":[]}},"result":true}
+{"error":"not_found","errorMessage":"url_status_404","item":{"title":"https://example.com/x","excerpt":"","media":[],"type":"link","parser":"local","meta":{"possibleArticle":false,"canonical":"https://example.com/x","tags":[]}},"result":true}
 ```
 
 ### 10.2 `GET/POST /import/url/exists`

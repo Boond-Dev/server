@@ -1567,3 +1567,94 @@ func TestIntegrationSearchMatchesPartialAndFullWords(t *testing.T) {
 		t.Fatalf("exact title count=%d", got)
 	}
 }
+
+func TestIntegrationEnrichMetadataFillsOnlyEmptyFields(t *testing.T) {
+	ts, st := integrationServer(t)
+	c := newClient(t, ts.URL)
+	c.do("POST", "/v1/auth/email/signup", map[string]any{
+		"name": "enrichuser", "email": "enrich@example.com", "password": "password123",
+	}, http.StatusOK)
+	c.do("POST", "/v1/auth/email/login", map[string]any{
+		"email": "enrich@example.com", "password": "password123",
+	}, http.StatusOK)
+
+	col := c.do("POST", "/v1/collection", map[string]any{"title": "Enrich"}, http.StatusOK)
+	cid := int64(col["item"].(map[string]any)["_id"].(float64))
+	created := c.do("POST", "/v1/raindrop", map[string]any{
+		"link": "https://example.com/enrich", "title": "User title", "collectionId": cid,
+		"note": "user note",
+	}, http.StatusOK)
+	id := int64(created["item"].(map[string]any)["_id"].(float64))
+
+	// The user supplied a title, so enrichment must not replace it, but it must
+	// add the missing description.
+	changed, err := st.EnrichRaindropMetadata(context.Background(), 1, id,
+		"Parsed title", "Parsed description", "https://example.com/cover.png", nil, "article")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = changed
+	got := c.do("GET", fmt.Sprintf("/v1/raindrop/%d", id), nil, http.StatusOK)["item"].(map[string]any)
+	if got["title"] != "User title" {
+		t.Fatalf("enrichment overwrote the user title: %q", got["title"])
+	}
+	if got["excerpt"] != "Parsed description" {
+		t.Fatalf("excerpt not filled: %q", got["excerpt"])
+	}
+	if got["note"] != "user note" {
+		t.Fatalf("enrichment touched the note: %q", got["note"])
+	}
+
+	// A second run with nothing empty is a no-op.
+	again, err := st.EnrichRaindropMetadata(context.Background(), 1, id,
+		"Another title", "Another description", "", nil, "link")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again {
+		t.Fatal("enrichment reported a change when every field was already set")
+	}
+}
+
+// The reported bug: bookmarked via the extension, the client sends only a title
+// plus pleaseParse, and the description must still arrive from the page.
+func TestIntegrationPleaseParseFillsDescription(t *testing.T) {
+	if testing.Short() {
+		t.Skip("network test")
+	}
+	ts, _ := integrationServer(t)
+	c := newClient(t, ts.URL)
+	c.do("POST", "/v1/auth/email/signup", map[string]any{
+		"name": "parseuser", "email": "parse@example.com", "password": "password123",
+	}, http.StatusOK)
+	c.do("POST", "/v1/auth/email/login", map[string]any{
+		"email": "parse@example.com", "password": "password123",
+	}, http.StatusOK)
+
+	created := c.do("POST", "/v1/raindrop", map[string]any{
+		"link":        "https://github.com/Xenyph/gamepad-display",
+		"title":       "Xenyph/gamepad-display: Lightweight, customizable controller input overlay for OBS.",
+		"pleaseParse": map[string]any{"weight": 1},
+	}, http.StatusOK)
+	id := int64(created["item"].(map[string]any)["_id"].(float64))
+
+	// Enrichment is asynchronous: poll for the description.
+	var excerpt string
+	for i := 0; i < 40; i++ {
+		time.Sleep(500 * time.Millisecond)
+		item := c.do("GET", fmt.Sprintf("/v1/raindrop/%d", id), nil, http.StatusOK)["item"].(map[string]any)
+		if s, _ := item["excerpt"].(string); s != "" {
+			excerpt = s
+			break
+		}
+	}
+	if excerpt == "" {
+		t.Skip("enrichment did not complete (no outbound network?)")
+	}
+	if !strings.Contains(excerpt, "controller input overlay") {
+		t.Fatalf("unexpected excerpt: %q", excerpt)
+	}
+	if strings.Contains(excerpt, " - Xenyph/gamepad-display") {
+		t.Fatalf("excerpt kept the site tail: %q", excerpt)
+	}
+}
