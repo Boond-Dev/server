@@ -25,6 +25,21 @@ Try the hosted Boond instance:
 The demo account is shared. Do not store private or sensitive bookmarks in it; the
 account may be reset or wiped without notice.
 
+## Clients
+
+Boond is the server. These clients talk to a Boond instance:
+
+- **Web:** the prebuilt bundle in [`web/`](web/), also running the
+  [live demo](https://web.200144.xyz).
+- **Browser extensions:** Chrome/Firefox builds in [`extension/`](extension/), with
+  Firefox published on [addons.mozilla.org](https://addons.mozilla.org/addon/boond/).
+- **Android:** [`Boond-Dev/android`](https://github.com/Boond-Dev/android), a working
+  Android client (`com.boond.app`) based on the Raindrop.io Android app. It asks for
+  your server URL on first launch; install it from Google Play closed testing,
+  Obtainium, or the signed APKs in its
+  [releases](https://github.com/Boond-Dev/android/releases). The demo account above
+  works there too.
+
 The purpose of this repository is to specify the server precisely enough that:
 
 1. the core server can be implemented in Go without guessing at wire behaviour;
@@ -231,7 +246,6 @@ The browser extension and the web client are derived from the MIT-licensed
 the upstream copyright notice alongside Boond's. Bundled third-party assets keep
 their own licenses; see [`web/LICENSE.md`](web/LICENSE.md) and
 [`internal/icons/assets/i8.LICENSE.md`](internal/icons/assets/i8.LICENSE.md).
-
 
 
 
