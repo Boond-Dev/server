@@ -72,6 +72,10 @@ func unquoteSearchValue(value string) string {
 	return value
 }
 
+func substringPattern(value string) string {
+	return "%" + escapeLike(unquoteSearchValue(strings.TrimSpace(value))) + "%"
+}
+
 func buildSearch(raw string) (string, []any, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -126,17 +130,17 @@ func buildSearch(raw string) (string, []any, error) {
 			clause = "r.cache_status = ?"
 			a = append(a, unquoteSearchValue(strings.TrimSpace(term[13:])))
 		case strings.HasPrefix(lower, "title:"):
-			clause = "r.title ILIKE ?"
-			a = append(a, "%"+unquoteSearchValue(strings.TrimSpace(term[6:]))+"%")
+			clause = `r.title ILIKE ? ESCAPE '\'`
+			a = append(a, substringPattern(term[6:]))
 		case strings.HasPrefix(lower, "excerpt:"):
-			clause = "r.excerpt ILIKE ?"
-			a = append(a, "%"+unquoteSearchValue(strings.TrimSpace(term[8:]))+"%")
+			clause = `r.excerpt ILIKE ? ESCAPE '\'`
+			a = append(a, substringPattern(term[8:]))
 		case strings.HasPrefix(lower, "note:"):
-			clause = "r.note ILIKE ?"
-			a = append(a, "%"+unquoteSearchValue(strings.TrimSpace(term[5:]))+"%")
+			clause = `r.note ILIKE ? ESCAPE '\'`
+			a = append(a, substringPattern(term[5:]))
 		case strings.HasPrefix(lower, "link:"):
-			clause = "r.link ILIKE ?"
-			a = append(a, "%"+unquoteSearchValue(strings.TrimSpace(term[5:]))+"%")
+			clause = `r.link ILIKE ? ESCAPE '\'`
+			a = append(a, substringPattern(term[5:]))
 		case strings.HasPrefix(lower, "domain:"):
 			clause = "r.domain = ?"
 			a = append(a, unquoteSearchValue(strings.TrimSpace(term[7:])))

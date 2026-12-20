@@ -40,3 +40,12 @@ func TestSearchQuotedValues(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchFieldLiterals(t *testing.T) {
+	for _, field := range []string{"title", "excerpt", "note", "link"} {
+		sql, args, err := buildSearch(field + `:100%_a\b`)
+		if err != nil || len(args) != 1 || args[0] != `%100\%\_a\\b%` || !strings.Contains(sql, `ILIKE ? ESCAPE '\'`) {
+			t.Errorf("%s: got %q %v %v", field, sql, args, err)
+		}
+	}
+}
