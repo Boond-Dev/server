@@ -668,6 +668,8 @@ Query: `search`, `sort`, `page`, `perpage`, `nested`, optional `ids`.
 
 - `ids` comma-separated or repeated: restrict to those IDs (still applies access and
   collection scope). The export UI uses `ids` for selection.
+- `created:` and `lastUpdate:` search filters use UTC calendar days, months or years.
+  Midnight on March 1 matches `created:>2024-02` and falls outside `created:<=2024-02`.
 - Response `{result:true,items:[…],count:N}`.
 - Include `collection`, `collectionId`, `user`, `creatorRef`, `tags`, `media`,
   `highlights`, `reminder`, `cache`, `file` as applicable.

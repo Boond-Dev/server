@@ -1,0 +1,24 @@
+package store
+
+import (
+	"testing"
+	"time"
+)
+
+func TestSearchPeriodBoundary(t *testing.T) {
+	for _, tc := range []struct{ query, clause, end string }{
+		{"created:>2024-02", "(r.created_at >= ?)", "2024-03-01"},
+		{"lastUpdate:<=2024-02", "(r.updated_at < ?)", "2024-03-01"},
+		{"created:>2024-02-29", "(r.created_at >= ?)", "2024-03-01"},
+		{"lastUpdate:<=2024", "(r.updated_at < ?)", "2025-01-01"},
+	} {
+		end, err := time.Parse("2006-01-02", tc.end)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sql, args, err := buildSearch(tc.query)
+		if err != nil || sql != tc.clause || len(args) != 1 || args[0] != end {
+			t.Errorf("%s: got %q %v %v", tc.query, sql, args, err)
+		}
+	}
+}

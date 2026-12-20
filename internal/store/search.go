@@ -236,13 +236,13 @@ func dateClause(column, raw string) (string, []any, error) {
 	}
 	switch op {
 	case ">":
-		return column + " > ?", []any{end}, nil
+		return column + " >= ?", []any{end}, nil
 	case ">=":
 		return column + " >= ?", []any{start}, nil
 	case "<":
 		return column + " < ?", []any{start}, nil
 	case "<=":
-		return column + " <= ?", []any{end}, nil
+		return column + " < ?", []any{end}, nil
 	default:
 		return column + " >= ? AND " + column + " < ?", []any{start, end}, nil
 	}
