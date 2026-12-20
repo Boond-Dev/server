@@ -134,8 +134,9 @@ export default function SettingsBackupsS3() {
 
             {fields.map(([key, label, placeholder]) => (
                 <React.Fragment key={key}>
-                    <Label>{label}</Label>
+                    <Label id={'backup-s3-' + key}>{label}</Label>
                     <Text
+                        aria-labelledby={'backup-s3-' + key}
                         value={data[key] || ''}
                         placeholder={placeholder}
                         autoComplete='off'
@@ -144,8 +145,9 @@ export default function SettingsBackupsS3() {
                 </React.Fragment>
             ))}
 
-            <Label>Secret key</Label>
+            <Label id='backup-s3-secretKey'>Secret key</Label>
             <Text
+                aria-labelledby='backup-s3-secretKey'
                 value={data.secretKey || ''}
                 placeholder={data.hasSecret ? 'Stored — leave blank to keep' : ''}
                 autoComplete='new-password'
@@ -153,8 +155,8 @@ export default function SettingsBackupsS3() {
                 type='password'
                 onChange={set('secretKey')} />
 
-            <Label>Server-side encryption</Label>
-            <Text value={data.sse || ''} placeholder='AES256 (optional)' disabled={busy} onChange={set('sse')} />
+            <Label id='backup-s3-sse'>Server-side encryption</Label>
+            <Text aria-labelledby='backup-s3-sse' value={data.sse || ''} placeholder='AES256 (optional)' disabled={busy} onChange={set('sse')} />
 
             <Checkbox checked={!!data.pathStyle} disabled={busy} onChange={set('pathStyle')}>
                 Path-style bucket addressing (MinIO, R2, B2)

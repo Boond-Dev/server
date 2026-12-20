@@ -84,3 +84,15 @@ test('distinguish a malformed response from a first-time setup', async () => {
     assert.equal(button(root, 'Save').props.disabled, false)
     assert.equal(button(root, 'Test').props.disabled, true)
 })
+
+test('all seven text fields reference their visible label', async () => {
+    const root = await screen({ _get: async () => ({ destination: { configured: false } }) })
+    const fields = root.findAllByType('Text')
+    const labels = root.findAllByType('Label').slice(1)
+    assert.equal(fields.length, 7)
+    assert.equal(new Set(labels.map(label => label.props.id)).size, 7)
+    fields.forEach((field, i) => {
+        assert.ok(labels[i].props.id)
+        assert.equal(field.props['aria-labelledby'], labels[i].props.id)
+    })
+})
