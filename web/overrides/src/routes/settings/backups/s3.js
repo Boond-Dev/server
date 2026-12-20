@@ -22,18 +22,23 @@ const empty = {
 
 export default function SettingsBackupsS3() {
     const [data, setData] = useState(empty)
+    const [loadError, setLoadError] = useState('')
     const [loading, setLoading] = useState(true)
+    const [dirty, setDirty] = useState(false)
     const [busy, setBusy] = useState(false)
     const [message, setMessage] = useState('')
     const [error, setError] = useState('')
 
     const load = useCallback(async () => {
         setLoading(true)
+        setLoadError('')
         try {
             const res = await Api._get('user/backup_destination')
-            setData({ ...empty, ...(res.destination || {}) })
+            if (typeof res?.destination?.configured !== 'boolean')
+                throw new Error('Invalid S3 settings response')
+            setData({ ...empty, ...res.destination })
         } catch (e) {
-            setError(e.message || 'Could not load S3 settings')
+            setLoadError(e?.message || 'Could not load S3 settings')
         } finally {
             setLoading(false)
         }
@@ -44,6 +49,9 @@ export default function SettingsBackupsS3() {
     const set = (key) => (e) => {
         const value = e?.target?.type === 'checkbox' ? e.target.checked : e.target.value
         setData(current => ({ ...current, [key]: value }))
+        setDirty(true)
+        setError('')
+        setMessage('')
     }
 
     const save = async (testAfter=false) => {
@@ -61,7 +69,7 @@ export default function SettingsBackupsS3() {
                 enabled: !!data.enabled,
             })
             setData(current => ({ ...current, ...(res.destination || {}), secretKey: '' }))
-            setMessage(testAfter ? 'Saved. Testing…' : 'Saved')
+            setDirty(false)
             if (testAfter)
                 await test()
             else
@@ -94,6 +102,7 @@ export default function SettingsBackupsS3() {
         try {
             await Api._del('user/backup_destination')
             setData({ ...empty })
+            setDirty(false)
             setMessage('Personal S3 destination removed')
         } catch (e) {
             setError(e.message || 'Could not remove S3 settings')
@@ -104,6 +113,15 @@ export default function SettingsBackupsS3() {
 
     if (loading)
         return <Alert>{t.s('loading') || 'Loading…'}</Alert>
+
+    if (loadError)
+        return (
+            <div style={{gridColumn: '1/-1'}}>
+                <Label>Personal S3 backup</Label>
+                <Alert variant='warning'>{loadError}</Alert>
+                <Button as='button' type='button' onClick={load}>Retry</Button>
+            </div>
+        )
 
     return (
         <div style={{gridColumn: '1/-1'}}>
@@ -116,8 +134,9 @@ export default function SettingsBackupsS3() {
 
             {fields.map(([key, label, placeholder]) => (
                 <React.Fragment key={key}>
-                    <Label>{label}</Label>
+                    <Label id={'backup-s3-' + key}>{label}</Label>
                     <Text
+                        aria-labelledby={'backup-s3-' + key}
                         value={data[key] || ''}
                         placeholder={placeholder}
                         autoComplete='off'
@@ -126,8 +145,9 @@ export default function SettingsBackupsS3() {
                 </React.Fragment>
             ))}
 
-            <Label>Secret key</Label>
+            <Label id='backup-s3-secretKey'>Secret key</Label>
             <Text
+                aria-labelledby='backup-s3-secretKey'
                 value={data.secretKey || ''}
                 placeholder={data.hasSecret ? 'Stored — leave blank to keep' : ''}
                 autoComplete='new-password'
@@ -135,8 +155,8 @@ export default function SettingsBackupsS3() {
                 type='password'
                 onChange={set('secretKey')} />
 
-            <Label>Server-side encryption</Label>
-            <Text value={data.sse || ''} placeholder='AES256 (optional)' disabled={busy} onChange={set('sse')} />
+            <Label id='backup-s3-sse'>Server-side encryption</Label>
+            <Text aria-labelledby='backup-s3-sse' value={data.sse || ''} placeholder='AES256 (optional)' disabled={busy} onChange={set('sse')} />
 
             <Checkbox checked={!!data.pathStyle} disabled={busy} onChange={set('pathStyle')}>
                 Path-style bucket addressing (MinIO, R2, B2)
@@ -148,11 +168,13 @@ export default function SettingsBackupsS3() {
             <div style={{display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10}}>
                 <Button variant='primary' disabled={busy} onClick={()=>save(false)}>Save</Button>
                 <Button disabled={busy} onClick={()=>save(true)}>Save & test</Button>
-                <Button disabled={busy || !data.configured} onClick={test}>Test</Button>
+                <Button as='button' type='button' disabled={busy || dirty || !data.configured} onClick={test}>Test</Button>
                 <Button accent='danger' disabled={busy || !data.configured} onClick={remove}>Remove</Button>
             </div>
 
-            {data.lastTestAt && (
+            {dirty && <Alert>Choose Save & test to check your changes.</Alert>}
+            {/* The server updates both timestamps together on a test, but only updated on a save. */}
+            {!dirty && data.lastTestAt && data.lastTestAt === data.updated && (
                 <div style={{marginTop: 8, opacity: 0.8}}>
                     Last test: {data.lastTestOk ? 'ok' : 'failed'}
                     {data.lastTestError ? ` — ${data.lastTestError}` : ''}
