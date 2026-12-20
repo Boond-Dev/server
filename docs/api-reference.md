@@ -668,6 +668,8 @@ Query: `search`, `sort`, `page`, `perpage`, `nested`, optional `ids`.
 
 - `ids` comma-separated or repeated: restrict to those IDs (still applies access and
   collection scope). The export UI uses `ids` for selection.
+- Quote multiword search values as in `#"two words"` or `title:"hello world"`.
+  Prefix the filter with `-` to exclude matches.
 - `created:` and `lastUpdate:` search filters use UTC calendar days, months or years.
   Midnight on March 1 matches `created:>2024-02` and falls outside `created:<=2024-02`.
 - Response `{result:true,items:[…],count:N}`.

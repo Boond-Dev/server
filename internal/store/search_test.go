@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -18,6 +19,23 @@ func TestSearchPeriodBoundary(t *testing.T) {
 		}
 		sql, args, err := buildSearch(tc.query)
 		if err != nil || sql != tc.clause || len(args) != 1 || args[0] != end {
+			t.Errorf("%s: got %q %v %v", tc.query, sql, args, err)
+		}
+	}
+}
+
+func TestSearchQuotedValues(t *testing.T) {
+	for _, tc := range []struct{ query, want string }{
+		{`#"two words"`, "two words"},
+		{`-#"two words"`, "two words"},
+		{`title:"hello world"`, "%hello world%"},
+		{`-note:"hello world"`, "%hello world%"},
+		{`"hello world"`, "hello world"},
+		{`"title:hello world"`, "%hello world%"},
+		{`note:"true"`, "%true%"},
+	} {
+		sql, args, err := buildSearch(tc.query)
+		if err != nil || len(args) == 0 || args[0] != tc.want || strings.HasPrefix(sql, "(NOT (") != strings.HasPrefix(tc.query, "-") {
 			t.Errorf("%s: got %q %v %v", tc.query, sql, args, err)
 		}
 	}
