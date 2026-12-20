@@ -82,7 +82,7 @@ A fix is only real when it works on all three, so the full stack is in scope by 
 |---|---|---|
 | Bug or regression | 2 | A test that fails first; name the layer from step 3 in the report |
 | Feature or audit item | 1 | Update the contract docs the clients read (`docs/api-reference.md`) |
-| Dependency PR | 5 | No CI runs on pull requests — verify locally, then merge |
+| Dependency PR | 5 | Verify locally and wait for pull request tests before merging |
 | Release only | 6 | Confirm `latest` and `v<VERSION>` share a digest before calling it done |
 | Investigation | 2 | Report findings; commit only when asked |
 
