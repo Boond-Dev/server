@@ -23,6 +23,7 @@ const empty = {
 export default function SettingsBackupsS3() {
     const [data, setData] = useState(empty)
     const [loading, setLoading] = useState(true)
+    const [dirty, setDirty] = useState(false)
     const [busy, setBusy] = useState(false)
     const [message, setMessage] = useState('')
     const [error, setError] = useState('')
@@ -44,6 +45,9 @@ export default function SettingsBackupsS3() {
     const set = (key) => (e) => {
         const value = e?.target?.type === 'checkbox' ? e.target.checked : e.target.value
         setData(current => ({ ...current, [key]: value }))
+        setDirty(true)
+        setError('')
+        setMessage('')
     }
 
     const save = async (testAfter=false) => {
@@ -61,7 +65,7 @@ export default function SettingsBackupsS3() {
                 enabled: !!data.enabled,
             })
             setData(current => ({ ...current, ...(res.destination || {}), secretKey: '' }))
-            setMessage(testAfter ? 'Saved. Testing…' : 'Saved')
+            setDirty(false)
             if (testAfter)
                 await test()
             else
@@ -94,6 +98,7 @@ export default function SettingsBackupsS3() {
         try {
             await Api._del('user/backup_destination')
             setData({ ...empty })
+            setDirty(false)
             setMessage('Personal S3 destination removed')
         } catch (e) {
             setError(e.message || 'Could not remove S3 settings')
@@ -148,11 +153,13 @@ export default function SettingsBackupsS3() {
             <div style={{display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10}}>
                 <Button variant='primary' disabled={busy} onClick={()=>save(false)}>Save</Button>
                 <Button disabled={busy} onClick={()=>save(true)}>Save & test</Button>
-                <Button disabled={busy || !data.configured} onClick={test}>Test</Button>
+                <Button as='button' type='button' disabled={busy || dirty || !data.configured} onClick={test}>Test</Button>
                 <Button accent='danger' disabled={busy || !data.configured} onClick={remove}>Remove</Button>
             </div>
 
-            {data.lastTestAt && (
+            {dirty && <Alert>Choose Save & test to check your changes.</Alert>}
+            {/* The server updates both timestamps together on a test, but only updated on a save. */}
+            {!dirty && data.lastTestAt && data.lastTestAt === data.updated && (
                 <div style={{marginTop: 8, opacity: 0.8}}>
                     Last test: {data.lastTestOk ? 'ok' : 'failed'}
                     {data.lastTestError ? ` — ${data.lastTestError}` : ''}

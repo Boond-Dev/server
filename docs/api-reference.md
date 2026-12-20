@@ -990,6 +990,11 @@ Limits: 300 MB upload, 100k nodes, 120 s parse. Unsupported file: 422
 
 ## 11. Export and backups
 
+Personal S3 settings come from `GET /user/backup_destination`. A successful
+response includes `destination.configured` even for first-time setup.
+`POST /user/backup_destination/test` tests the persisted destination. Save
+edits with a successful PUT before testing them.
+
 ### 11.1 `GET /raindrops/{collectionId}/export.{format}`
 
 - `format`: `html`, `csv`, `txt`, `zip`.

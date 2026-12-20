@@ -1,0 +1,58 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { render, act } = require('./render.cjs')
+
+const screen = api => render('web/overrides/src/routes/settings/backups/s3.js', {
+    '~data/modules/api': api,
+})
+const button = (root, name) => root.findAllByType('Button').find(b => b.props.children === name)
+const click = (root, name) => act(async () => { await button(root, name).props.onClick() })
+const alerts = root => root.findAllByType('Alert').map(a => a.children.join('')).join(' ')
+const bucket = root => root.findAllByType('Text')[2]
+
+test('edits invalidate the previous test and a failed save keeps the draft', async () => {
+    let destination = { configured: true, bucket: 'old' }
+    const calls = []
+    const root = await screen({
+        _get: async () => ({ destination }),
+        _put: async (_, data) => {
+            calls.push('save ' + data.bucket)
+            if (calls.length === 2) throw new Error('Save failed')
+            destination = { ...destination, bucket: data.bucket }
+            return { destination }
+        },
+        _post: async () => { calls.push('test ' + destination.bucket) },
+    })
+    await click(root, 'Test')
+    assert.match(alerts(root), /connection works/)
+    await act(async () => { bucket(root).props.onChange({ target: { value: 'new' } }) })
+    assert.equal(button(root, 'Test').props.disabled, true)
+    assert.doesNotMatch(alerts(root), /connection works/)
+    assert.match(alerts(root), /Save & test/)
+    await click(root, 'Save & test')
+    assert.match(alerts(root), /Save failed/)
+    assert.equal(bucket(root).props.value, 'new')
+    assert.equal(button(root, 'Test').props.disabled, true)
+    await click(root, 'Save & test')
+    assert.deepEqual(calls, ['test old', 'save new', 'save new', 'test new'])
+    assert.equal(button(root, 'Test').props.disabled, false)
+    assert.doesNotMatch(alerts(root), /Save failed/)
+})
+
+test('a saved change hides the last test of the old destination', async () => {
+    const destination = {
+        configured: true, lastTestOk: true, lastTestAt: '2026-01-01T00:00:00.000Z',
+        updated: '2026-01-01T00:00:00.000Z',
+    }
+    const root = await screen({
+        _get: async () => ({ destination }),
+        _put: async () => ({ destination: { ...destination, updated: '2026-01-02T00:00:00.000Z' } }),
+    })
+    const results = () => root.findAllByType('div').filter(d => d.children.includes('Last test: '))
+    assert.equal(results().length, 1)
+    await act(async () => { bucket(root).props.onChange({ target: { value: 'changed' } }) })
+    assert.equal(results().length, 0)
+    await click(root, 'Save')
+    assert.equal(results().length, 0)
+    assert.equal(button(root, 'Test').props.disabled, false)
+})
