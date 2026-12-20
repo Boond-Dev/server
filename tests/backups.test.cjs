@@ -56,3 +56,31 @@ test('a saved change hides the last test of the old destination', async () => {
     assert.equal(results().length, 0)
     assert.equal(button(root, 'Test').props.disabled, false)
 })
+
+test('withhold editing until a retry retrieves the saved destination', async () => {
+    let attempts = 0
+    const root = await screen({
+        _get: async () => {
+            if (++attempts === 1) throw new Error('Offline')
+            return { destination: { configured: true, bucket: 'existing' } }
+        },
+    })
+    assert.match(alerts(root), /Offline/)
+    assert.equal(root.findAllByType('Text').length, 0)
+    assert.ok(!button(root, 'Save'))
+    await click(root, 'Retry')
+    assert.doesNotMatch(alerts(root), /Offline/)
+    assert.equal(bucket(root).props.value, 'existing')
+    assert.equal(button(root, 'Save').props.disabled, false)
+})
+
+test('distinguish a malformed response from a first-time setup', async () => {
+    let response = {}
+    const root = await screen({ _get: async () => response })
+    assert.ok(!button(root, 'Save'))
+    response = { destination: { configured: false } }
+    await click(root, 'Retry')
+    assert.equal(bucket(root).props.value, '')
+    assert.equal(button(root, 'Save').props.disabled, false)
+    assert.equal(button(root, 'Test').props.disabled, true)
+})

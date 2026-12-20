@@ -22,6 +22,7 @@ const empty = {
 
 export default function SettingsBackupsS3() {
     const [data, setData] = useState(empty)
+    const [loadError, setLoadError] = useState('')
     const [loading, setLoading] = useState(true)
     const [dirty, setDirty] = useState(false)
     const [busy, setBusy] = useState(false)
@@ -30,11 +31,14 @@ export default function SettingsBackupsS3() {
 
     const load = useCallback(async () => {
         setLoading(true)
+        setLoadError('')
         try {
             const res = await Api._get('user/backup_destination')
-            setData({ ...empty, ...(res.destination || {}) })
+            if (typeof res?.destination?.configured !== 'boolean')
+                throw new Error('Invalid S3 settings response')
+            setData({ ...empty, ...res.destination })
         } catch (e) {
-            setError(e.message || 'Could not load S3 settings')
+            setLoadError(e?.message || 'Could not load S3 settings')
         } finally {
             setLoading(false)
         }
@@ -109,6 +113,15 @@ export default function SettingsBackupsS3() {
 
     if (loading)
         return <Alert>{t.s('loading') || 'Loading…'}</Alert>
+
+    if (loadError)
+        return (
+            <div style={{gridColumn: '1/-1'}}>
+                <Label>Personal S3 backup</Label>
+                <Alert variant='warning'>{loadError}</Alert>
+                <Button as='button' type='button' onClick={load}>Retry</Button>
+            </div>
+        )
 
     return (
         <div style={{gridColumn: '1/-1'}}>
