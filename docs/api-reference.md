@@ -58,6 +58,10 @@ includes `Retry-After` and a standard JSON error.
 
 ## 2. Authentication
 
+`GET /auth/config` returns boolean `signupEnabled` and `inviteRequired`.
+Only a successful configuration response establishes registration policy.
+When it is unavailable, clients offer retry and keep sign-in available.
+
 ### 2.1 `POST /auth/email/signup`
 
 Public. JSON:

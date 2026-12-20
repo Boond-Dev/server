@@ -8,21 +8,21 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { Layout, Text, Label } from '~co/common/form'
 import Button from '~co/common/button'
 import Social from '../social'
+import registration from '../registration'
 import Alert from '~co/common/alert'
 
 export default function AccountLogin() {
     const [email, setEmail] = useState('')
     const [password, setPassword] = useState('')
-    const [signupEnabled, setSignupEnabled] = useState(false)
+    const [config, setConfig] = useState(null)
     const [search] = useSearchParams()
     const redirect = sessionStorage.getItem('redirect') || ''
 
-    useEffect(()=>{
-        fetch(`${API_ENDPOINT_URL}auth/config`, { credentials: 'include' })
-            .then(r => r.ok ? r.json() : Promise.reject(new Error('config')))
-            .then(config => setSignupEnabled(!!config.signupEnabled))
-            .catch(()=>{})
+    const loadConfig = useCallback(()=>{
+        setConfig(null)
+        return registration().then(setConfig, () => setConfig({ unavailable: true }))
     }, [])
+    useEffect(()=>{ loadConfig() }, [loadConfig])
 
     const error = useMemo(()=>{
         const { error } = Object.fromEntries(new URLSearchParams(search))||{}
@@ -82,7 +82,13 @@ export default function AccountLogin() {
 
                 <Social />
 
-                {signupEnabled && (
+                {config?.unavailable && (
+                    <Alert variant='warning'>
+                        Could not load registration settings.
+                        <Button as='button' type='button' onClick={loadConfig}>Retry</Button>
+                    </Alert>
+                )}
+                {config?.signupEnabled && (
                     <Button
                         as={Link}
                         to='/account/signup'

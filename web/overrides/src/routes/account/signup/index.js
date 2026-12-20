@@ -1,7 +1,7 @@
 import s from './index.module.styl'
 import React from 'react'
 import t from '~t'
-import { API_ENDPOINT_URL } from '~data/constants/app'
+import registration from '../registration'
 import { connect } from 'react-redux'
 import { userStatus, errorReason } from '~data/selectors/user'
 import { registerWithPassword } from '~data/actions/user'
@@ -26,10 +26,14 @@ class AccountSignup extends React.Component {
     }
 
     componentDidMount() {
-        fetch(`${API_ENDPOINT_URL}auth/config`, { credentials: 'include' })
-            .then(r => r.ok ? r.json() : Promise.reject(new Error('Could not load registration settings')))
+        this.loadConfig()
+    }
+
+    loadConfig = () => {
+        this.setState({ config: null })
+        return registration()
             .then(config => this.setState({ config }))
-            .catch(() => this.setState({ config: { signup: 'closed', signupEnabled: false, inviteRequired: false } }))
+            .catch(() => this.setState({ config: { unavailable: true } }))
     }
 
     componentDidUpdate(prev) {
@@ -65,8 +69,11 @@ class AccountSignup extends React.Component {
                     </Header>
                     <Layout>
                         <Alert variant='danger'>
-                            Registration is closed on this Boond server.
+                            {config.unavailable ? 'Could not load registration settings.' : 'Registration is closed on this Boond server.'}
                         </Alert>
+                        {config.unavailable && (
+                            <Button as='button' type='button' onClick={this.loadConfig}>Retry</Button>
+                        )}
                         <Button
                             as={Link}
                             to='/account/login'
