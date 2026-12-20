@@ -65,6 +65,17 @@ func orderClause(sort string) string {
 	}
 }
 
+func unquoteSearchValue(value string) string {
+	if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
+		return value[1 : len(value)-1]
+	}
+	return value
+}
+
+func substringPattern(value string) string {
+	return "%" + escapeLike(unquoteSearchValue(strings.TrimSpace(value))) + "%"
+}
+
 func buildSearch(raw string) (string, []any, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -87,7 +98,7 @@ func buildSearch(raw string) (string, []any, error) {
 			negate = true
 			term = term[1:]
 		}
-		term = strings.Trim(term, `"`)
+		term = unquoteSearchValue(term)
 		if term == "" {
 			continue
 		}
@@ -96,13 +107,13 @@ func buildSearch(raw string) (string, []any, error) {
 		lower := strings.ToLower(term)
 		switch {
 		case strings.HasPrefix(term, "#"):
-			name := strings.TrimPrefix(term, "#")
+			name := unquoteSearchValue(strings.TrimPrefix(term, "#"))
 			clause = `EXISTS (SELECT 1 FROM raindrop_tags rt JOIN tags t ON t.id=rt.tag_id
 				WHERE rt.raindrop_id=r.id AND t.name = ?)`
 			a = append(a, name)
 		case strings.HasPrefix(lower, "type:"):
 			clause = "r.type = ?"
-			a = append(a, strings.TrimSpace(term[5:]))
+			a = append(a, unquoteSearchValue(strings.TrimSpace(term[5:])))
 		case lower == "important:true":
 			clause = "r.important = TRUE"
 		case lower == "notag:true":
@@ -117,22 +128,22 @@ func buildSearch(raw string) (string, []any, error) {
 			clause = "r.note <> ''"
 		case strings.HasPrefix(lower, "cache.status:"):
 			clause = "r.cache_status = ?"
-			a = append(a, strings.TrimSpace(term[13:]))
+			a = append(a, unquoteSearchValue(strings.TrimSpace(term[13:])))
 		case strings.HasPrefix(lower, "title:"):
-			clause = "r.title ILIKE ?"
-			a = append(a, "%"+strings.TrimSpace(term[6:])+"%")
+			clause = `r.title ILIKE ? ESCAPE '\'`
+			a = append(a, substringPattern(term[6:]))
 		case strings.HasPrefix(lower, "excerpt:"):
-			clause = "r.excerpt ILIKE ?"
-			a = append(a, "%"+strings.TrimSpace(term[8:])+"%")
+			clause = `r.excerpt ILIKE ? ESCAPE '\'`
+			a = append(a, substringPattern(term[8:]))
 		case strings.HasPrefix(lower, "note:"):
-			clause = "r.note ILIKE ?"
-			a = append(a, "%"+strings.TrimSpace(term[5:])+"%")
+			clause = `r.note ILIKE ? ESCAPE '\'`
+			a = append(a, substringPattern(term[5:]))
 		case strings.HasPrefix(lower, "link:"):
-			clause = "r.link ILIKE ?"
-			a = append(a, "%"+strings.TrimSpace(term[5:])+"%")
+			clause = `r.link ILIKE ? ESCAPE '\'`
+			a = append(a, substringPattern(term[5:]))
 		case strings.HasPrefix(lower, "domain:"):
 			clause = "r.domain = ?"
-			a = append(a, strings.TrimSpace(term[7:]))
+			a = append(a, unquoteSearchValue(strings.TrimSpace(term[7:])))
 		case strings.HasPrefix(lower, "created:"):
 			c, v, err := dateClause("r.created_at", term[8:])
 			if err != nil {
@@ -236,13 +247,13 @@ func dateClause(column, raw string) (string, []any, error) {
 	}
 	switch op {
 	case ">":
-		return column + " > ?", []any{end}, nil
+		return column + " >= ?", []any{end}, nil
 	case ">=":
 		return column + " >= ?", []any{start}, nil
 	case "<":
 		return column + " < ?", []any{start}, nil
 	case "<=":
-		return column + " <= ?", []any{end}, nil
+		return column + " < ?", []any{end}, nil
 	default:
 		return column + " >= ? AND " + column + " < ?", []any{start, end}, nil
 	}

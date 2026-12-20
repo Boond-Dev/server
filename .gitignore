@@ -6,6 +6,7 @@ _refs/
 dist/
 .webbuild/
 web/node_modules/
+tests/node_modules/
 bin/
 coverage/
 /data/

@@ -6,8 +6,7 @@
 // config/links.js, which threw during bundle evaluation and left the popup
 // blank). ESLint's no-undef catches that statically, without a browser.
 //
-// Parsing errors are reported as warnings only: espree fails on newer syntax
-// (class fields) that webpack's babel pipeline handles fine.
+// Use the upstream Babel parser so class fields are checked too.
 //
 // Usage: node extension/scripts/lint-overrides.cjs
 const path = require('path')
@@ -42,6 +41,7 @@ async function main() {
                 sourceType: 'module',
                 ecmaFeatures: { jsx: true }
             },
+            parser: requireFromBuild.resolve('babel-eslint'),
             env: { browser: true, es2021: true, node: true },
             globals: {
                 RAINDROP_ENVIRONMENT: 'readonly',
