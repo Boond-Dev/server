@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "version": "6.8.6.19",
-  "version_name": "6.8.6-b0.19",
+  "version": "6.8.6.20",
+  "version_name": "6.8.6-b0.20",
   "name": "Boond",
   "description": "__MSG_appDesc__",
   "homepage_url": "https://github.com/boond-dev/server",

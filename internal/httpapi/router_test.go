@@ -110,6 +110,46 @@ func TestRenderRequiresConfiguration(t *testing.T) {
 	}
 }
 
+func TestCORSMatrix(t *testing.T) {
+	s := testServer(t)
+	s.cfg.AllowedOrigins = append(s.cfg.AllowedOrigins, "https://app.example", "chrome-extension://*", "moz-extension://*")
+	handler := s.Handler()
+	for _, tc := range []struct {
+		name, origin string
+		allowed      bool
+	}{
+		{"web", "https://app.example", true},
+		{"chrome", "chrome-extension://abcdefghijklmnop", true},
+		{"firefox", "moz-extension://11111111-1111-1111-1111-111111111111", true},
+		{"unlisted", "https://other.example", false},
+		{"no origin", "", false},
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodOptions} {
+			t.Run(tc.name+"/"+method, func(t *testing.T) {
+				req := httptest.NewRequest(method, "/v1/auth/config", nil)
+				if tc.origin != "" {
+					req.Header.Set("Origin", tc.origin)
+				}
+				if method == http.MethodOptions {
+					req.Header.Set("Access-Control-Request-Method", http.MethodGet)
+				}
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				want := ""
+				if tc.allowed {
+					want = tc.origin
+					if rec.Code < 200 || rec.Code >= 300 {
+						t.Fatalf("status = %d", rec.Code)
+					}
+				}
+				if got := rec.Header().Get("Access-Control-Allow-Origin"); got != want {
+					t.Errorf("allowed origin = %q, want %q", got, want)
+				}
+			})
+		}
+	}
+}
+
 func TestExtensionOriginsAllowed(t *testing.T) {
 	s := testServer(t)
 	s.cfg.AllowedOrigins = append(s.cfg.AllowedOrigins, "chrome-extension://*", "moz-extension://*")

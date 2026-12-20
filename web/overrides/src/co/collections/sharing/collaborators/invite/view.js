@@ -22,22 +22,27 @@ export default function CollectionSharingInviteView({ access, onInvite }) {
         onInvite(
             role,
             async(link)=>{
-                const copy = await Prompt(
-                    t.s('invite'), 
-                    link,
-                    {
+                try {
+                    const copy = await Prompt(t.s('invite'), link, {
                         description: `
                             Share this link with the person you want to invite to the collection.
                             Anyone with this link and a Boond account can join and ${role == 'member' ? 'edit' : 'view'} the collection.
                             Please note, this link can only be used once and will expire in a week.
                         `,
                         ok: t.s('copyLinkToClipboard')
-                    }
-                )
+                    })
+                    if (!copy) return
 
-                if (copy)
-                    await navigator.clipboard.writeText(link)
-                setLoading(false)
+                    try {
+                        await navigator.clipboard.writeText(link)
+                    } catch {
+                        await Prompt(t.s('invite'), link, {
+                            description: 'Could not copy the invitation. Copy the link manually before closing this dialog.'
+                        })
+                    }
+                } finally {
+                    setLoading(false)
+                }
             },
             (error)=>{
                 Error(error, {
