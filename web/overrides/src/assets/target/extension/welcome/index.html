@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <head>
     <meta http-equiv="Content-type" content="text/html; charset=utf-8"/>
-    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, maximum-scale=1.0, user-scalable=0" />
+    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light">
     <meta name="darkreader-lock" />
     <link href="modern-normalize.css" rel="stylesheet" />
@@ -11,20 +11,21 @@
 </head>
 <body>
     <style>#server-setup:not([hidden]){display:flex}</style>
-    <div id="server-setup" hidden style="position:fixed;inset:0;z-index:9999;background:#0f0f47;color:#fff;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;font:16px/1.4 system-ui,sans-serif">
-        <div style="max-width:420px;width:100%">
+    <div id="server-setup" hidden style="position:fixed;inset:0;z-index:9999;background:#0f0f47;color:#fff;overflow:auto;padding:24px;box-sizing:border-box;font:16px/1.4 system-ui,sans-serif">
+        <div style="max-width:420px;width:100%;min-width:0;margin:auto;overflow-wrap:anywhere">
             <h2 style="margin:0 0 8px">Connect to your Boond server</h2>
             <p style="margin:0 0 18px;opacity:.8">Enter the public URL of your Boond instance. The normal login screen opens next.</p>
-            <input id="server-url" type="url" inputmode="url" autocomplete="url" placeholder="https://boond.example.com"
+            <label for="server-url">Server URL</label>
+            <input id="server-url" aria-describedby="server-error" type="url" inputmode="url" autocomplete="url" placeholder="https://boond.example.com"
                 style="width:100%;box-sizing:border-box;padding:12px;border-radius:8px;border:1px solid #555;background:#1b1b55;color:#fff;font:inherit" />
             <p id="server-error" role="alert" style="min-height:1.4em;color:#ff8a8a;margin:8px 0"></p>
             <button id="save-server" type="button" class="button size-regular variant-primary" style="width:100%">Continue</button>
         </div>
     </div>
-    <button id="nav-left" class="button size-large variant-primary only-icon" hidden>
+    <button id="nav-left" aria-label="Previous slide" class="button size-large variant-primary only-icon" hidden>
         <svg class="icon"><use xlink:href="#icon-left"></use></svg>
     </button>
-    <button id="nav-right" class="button size-large variant-primary only-icon">
+    <button id="nav-right" aria-label="Next slide" class="button size-large variant-primary only-icon">
         <svg class="icon"><use xlink:href="#icon-right"></use></svg>
     </button>
 
