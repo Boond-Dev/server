@@ -1,4 +1,3 @@
-import s from './index.module.styl'
 import React from 'react'
 import t from '~t'
 import registration from '../registration'
@@ -156,10 +155,6 @@ class AccountSignup extends React.Component {
                             data-block
                             value={t.s('register')} />
                     )}
-
-                    <div className={s.acceptLicence}>
-                        <span dangerouslySetInnerHTML={{__html: t.format('privacyTermsFull', `<a href='https://help.raindrop.io/terms' target='_blank'>${t.s('termsOfService')}</a>`, `<a href='https://help.raindrop.io/privacy' target='_blank'>${t.s('privacyPolicy')}</a>`)}} />
-                    </div>                    
 
                     {!config.inviteRequired && (
                         <Social 

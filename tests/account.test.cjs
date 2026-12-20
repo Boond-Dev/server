@@ -39,6 +39,12 @@ for (const client of ['web', 'extension']) {
             })
         }
     }
+    test(client + ' open signup avoids third-party terms', async t => {
+        t.mock.method(globalThis, 'fetch', async () => response({ signupEnabled: true, inviteRequired: false }))
+        const root = await render(account + 'signup/index.js', mocks, props)
+        assert.ok(root.findByProps({ type: 'submit' }))
+        assert.equal(root.findAll(node => node.props.dangerouslySetInnerHTML?.__html === 'privacyTermsFull').length, 0)
+    })
     test(client + ' confirmed closed signup stays closed', async t => {
         t.mock.method(globalThis, 'fetch', async () => response({ signupEnabled: false, inviteRequired: false }))
         const root = await render(account + 'signup/index.js', mocks, props)
