@@ -4,8 +4,8 @@ Boond releases both the Go server and the bundled web client from the same commi
 
 ## Version policy
 
-- Latest built release: **v0.16.37** (server and web).
-- Every subsequent build increments the patch starting with **v0.16.38**.
+- Latest built release: **v0.16.38** (server and web).
+- Every subsequent build increments the patch starting with **v0.16.39**.
 - Both images use the same version and both are also tagged `latest`.
 - Never reuse a version tag.
 
@@ -30,11 +30,11 @@ git push origin main
 gh workflow run build-push.yml \
   --repo Boond-Dev/server \
   --ref main \
-  -f tags=v0.16.38,latest
+  -f tags=v0.16.39,latest
 gh workflow run build-web.yml \
   --repo Boond-Dev/server \
   --ref main \
-  -f tags=v0.16.38,latest
+  -f tags=v0.16.39,latest
 
 # 5. Wait for both runs, then confirm the manifests
 gh run list --repo Boond-Dev/server --limit 4
@@ -60,9 +60,9 @@ This exists because tag pushes used to publish only `vX.Y.Z`, which left
 
 ## Images
 
-- `ghcr.io/boond-dev/server:v0.16.37`
+- `ghcr.io/boond-dev/server:v0.16.38`
 - `ghcr.io/boond-dev/server:latest`
-- `ghcr.io/boond-dev/web:v0.16.37`
+- `ghcr.io/boond-dev/web:v0.16.38`
 - `ghcr.io/boond-dev/web:latest`
 
 ## Checklist
