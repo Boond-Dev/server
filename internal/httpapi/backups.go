@@ -59,8 +59,8 @@ func (s *Server) backupGenerate(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, domain.Internal(errors.New("storage is not configured")))
 		return
 	}
-	if latest, err := s.store.LatestBackup(r.Context(), u.ID); err == nil && time.Since(latest.Created.Time) < 10*time.Minute {
-		s.writeBackupAccepted(w, r, latest.ID)
+	if latest, err := s.store.LatestBackup(r.Context(), u.ID); err == nil && reuseBackup(latest) {
+		s.writeBackupAccepted(w, r, latest.ID, latest.Status)
 		return
 	}
 	b, err := s.createBackupRecord(r.Context(), u)
@@ -68,11 +68,13 @@ func (s *Server) backupGenerate(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	status := b.Status
 	if r.URL.Query().Get("wait") == "1" {
 		if err := s.fillBackup(r.Context(), u, b); err != nil {
 			s.fail(w, r, err)
 			return
 		}
+		status = "ready"
 	} else {
 		go func() {
 			s.backupSlots <- struct{}{}
@@ -89,7 +91,7 @@ func (s *Server) backupGenerate(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}
-	s.writeBackupAccepted(w, r, b.ID)
+	s.writeBackupAccepted(w, r, b.ID, status)
 }
 
 func (s *Server) createBackupRecord(ctx context.Context, u *domain.User) (*domain.Backup, error) {
@@ -112,22 +114,14 @@ func (s *Server) createBackup(ctx context.Context, u *domain.User) (*domain.Back
 
 func (s *Server) fillBackup(ctx context.Context, u *domain.User, b *domain.Backup) error {
 	fail := func(err error) error {
-		_ = s.store.FinishBackup(ctx, u.ID, b.ID, 0, 0, 0, 0, err.Error())
+		finalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if finishErr := s.store.FinishBackup(finalCtx, u.ID, b.ID, 0, 0, 0, 0, err.Error()); finishErr != nil {
+			s.log.Error("backup failure recording failed", "backup_id", b.ID, "error", finishErr)
+		}
 		return err
 	}
-	items, err := s.store.ExportRaindrops(ctx, u.ID, 0, "", "sort", nil)
-	if err != nil {
-		return fail(err)
-	}
-	// Collection 0 covers real collections and Unsorted but not Trash (-99), so
-	// an accidentally deleted bookmark could never be recovered from a backup.
-	// The manifest keeps trashedFromCollectionId, so restoring still works.
-	trash, err := s.store.ExportRaindrops(ctx, u.ID, -99, "", "sort", nil)
-	if err != nil {
-		return fail(err)
-	}
-	items = append(items, trash...)
-	collections, err := s.store.ExportCollections(ctx, u.ID)
+	items, collections, err := s.store.BackupSnapshot(ctx, u.ID)
 	if err != nil {
 		return fail(err)
 	}
@@ -147,6 +141,9 @@ func (s *Server) fillBackup(ctx context.Context, u *domain.User, b *domain.Backu
 	if err != nil {
 		return fail(err)
 	}
+	if err := checkRestore(zipBody, s.cfg.MaxUploadBytes, len(items)); err != nil {
+		return fail(err)
+	}
 	var total int64
 	for _, part := range []struct {
 		name string
@@ -157,7 +154,7 @@ func (s *Server) fillBackup(ctx context.Context, u *domain.User, b *domain.Backu
 		{"backup.zip", zipBody},
 	} {
 		key := fmt.Sprintf("backups/%d/%s/%s", u.ID, b.ID, part.name)
-		n, err := s.blobs.Put(key, strings.NewReader(string(part.data)), s.cfg.ExportMaxBytes)
+		n, err := s.blobs.Put(key, bytes.NewReader(part.data), s.cfg.ExportMaxBytes)
 		if err != nil {
 			return fail(domain.NewError(http.StatusRequestEntityTooLarge, "file_size_limit", "backup too large"))
 		}
@@ -168,21 +165,46 @@ func (s *Server) fillBackup(ctx context.Context, u *domain.User, b *domain.Backu
 		highlights += len(item.Highlights)
 	}
 	if err := s.store.FinishBackup(ctx, u.ID, b.ID, total, len(items), len(collections), highlights, ""); err != nil {
-		return err
+		return fail(err)
 	}
+	b.Status = "ready"
 	if client, destination, err := s.s3ForUser(ctx, u.ID); err != nil {
 		s.log.Error("resolve backup destination", "user_id", u.ID, "backup_id", b.ID, "error", err)
-		_ = s.store.SetBackupRemote(ctx, u.ID, b.ID, "local", err.Error())
+		_ = s.store.SetBackupRemote(ctx, u.ID, b.ID, "local", "", err.Error())
 	} else if client != nil {
-		if err := client.UploadBackup(ctx, u.ID, b.ID, zipBody); err != nil {
+		if err := s.uploadRemote(ctx, client, u.ID, b.ID, destination, zipBody); err != nil {
 			s.log.Error("upload backup to s3", "user_id", u.ID, "backup_id", b.ID, "destination", destination, "error", err)
-			_ = s.store.SetBackupRemote(ctx, u.ID, b.ID, destination, err.Error())
-		} else {
-			_ = s.store.SetBackupRemote(ctx, u.ID, b.ID, destination, "")
 		}
 	}
 	s.pruneBackups(ctx, u.ID)
 	return nil
+}
+
+func reuseBackup(b *domain.Backup) bool {
+	age := time.Since(b.Created.Time)
+	return (b.Status == "ready" && age < 10*time.Minute) || (b.Status == "queued" && age < 15*time.Minute)
+}
+
+// Run the actual archive reader before publishing a restore point. A small
+// compressed file can still exceed the expanded manifest or nesting limits.
+func checkRestore(data []byte, maxUpload int64, want int) error {
+	if int64(len(data)) > min(maxUpload, int64(64<<20)) {
+		return domain.Validation("backup", "backup exceeds import upload limit")
+	}
+	root, err := parseImportFile("backup.zip", data)
+	if err != nil {
+		return domain.Validation("backup", "backup cannot be imported: "+err.Error())
+	}
+	var counts importCounts
+	roots := importItems(root)
+	for _, item := range roots {
+		collectImportCounts(item, &counts)
+	}
+	if counts.Bookmarks != want || counts.Bookmarks > 100000 || counts.Folders > 100000 {
+		return domain.Validation("backup", "backup cannot restore all bookmarks and folders")
+	}
+	_, err = importPlan(roots)
+	return err
 }
 
 func backupZip(parts map[string][]byte) ([]byte, error) {
@@ -207,14 +229,14 @@ func backupZip(parts map[string][]byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func (s *Server) writeBackupAccepted(w http.ResponseWriter, r *http.Request, id string) {
+func (s *Server) writeBackupAccepted(w http.ResponseWriter, r *http.Request, id, status string) {
 	w.Header().Set("Cache-Control", "no-store")
 	if strings.Contains(r.Header.Get("Accept"), "application/json") {
-		writeJSON(w, http.StatusOK, map[string]any{"result": true, "jobId": id})
+		writeJSON(w, http.StatusOK, map[string]any{"result": true, "jobId": id, "status": status})
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = w.Write([]byte("Backup created. Download it from Settings → Backups.\n"))
+	_, _ = w.Write([]byte("Backup accepted. Check its status in Settings → Backups.\n"))
 }
 
 func (s *Server) backupDownload(w http.ResponseWriter, r *http.Request) {
@@ -248,7 +270,7 @@ func (s *Server) backupDownload(w http.ResponseWriter, r *http.Request) {
 		defer f.Close()
 		body, size = f, n
 	} else if format == "zip" && b.Destination != "" && b.Destination != "local" {
-		client, err := s.s3ForBackupDestination(r.Context(), u.ID, b.Destination)
+		client, err := s.backupClient(r.Context(), u.ID, id, b.Destination)
 		if err != nil || client == nil {
 			s.fail(w, r, domain.NotFound("backup not found"))
 			return

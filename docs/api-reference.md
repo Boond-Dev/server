@@ -552,10 +552,14 @@ ignored (do not leak existence). Empty `ids`: 400.
 
 ### 5.11 `PUT /collections/merge`
 
-Body `{"to":<id>,"ids":[…]}`. `to` must be accessible and writable. For each source:
+Body `{"to":<id>,"ids":[…]}`. The caller must own the destination and each
+source. A writable share alone returns 403. For each source:
 move all its raindrops (including descendants) into `to`, append tags/notes/highlights,
 delete source collections and descendants, update counts. If `to` is one of `ids`,
 ignore it as a source. Return `{"result":true,"modified":N}`.
+
+Concurrent bookmark edits and deletes can return 409 when the stored record
+has changed since the server read it. Reload the item before retrying.
 
 ### 5.12 `PUT /collections/clean`
 
@@ -987,8 +991,29 @@ Response is a folder tree plus `count`:
 }
 ```
 
-Limits: 300 MB upload, 100k nodes, 120 s parse. Unsupported file: 422
-`file_invalid`; too large: 413.
+The preview also returns a random 32-hex `importId`. The upload limit is
+the smaller of `BOOND_MAX_UPLOAD_BYTES` and 64 MiB. ZIP members must fit
+64 MiB expanded. At most 100,000 bookmarks and 100,000 folders are accepted.
+Invalid files receive 422 and oversized uploads receive 413.
+
+### 10.5 `PUT /import/commit`
+
+Requires a browser session. Send multipart fields `import` (the same original
+file), `importId` (from the preview) and `mode`. The response includes
+`result: true` and the import ID. A retry with the same account, ID, mode and
+file returns success without writing twice. Reusing the ID with different
+content or mode fails validation. Deploy the updated server before clients.
+
+- `new` skips existing live URLs and reuses only owned private folders at the
+  same parent and title. Published folders, shares and active invites are excluded.
+- `all` creates new private collections and keeps duplicate URLs.
+- `from_scratch` moves existing live bookmarks to Trash and replaces owned
+  collections in the same transaction as the import. A failure rolls it back.
+
+Backup imports distinguish the synthetic Unsorted folder from a folder with
+that name. Trash entries retain their deleted state and are linked to the
+new collection IDs, with Unsorted as the fallback for missing parents.
+File contents require a separate media backup.
 
 ---
 
@@ -1019,26 +1044,26 @@ edits with a successful PUT before testing them.
 {"result":true,"items":[{"_id":"659d42a35ffbb2eb5ae1cb86","created":"2024-01-09T12:57:07.630Z","status":"ready","format":["html","csv"],"size":123456}]}
 ```
 
-The client reads `_id` and `created`; extra fields are additive. Newest first.
+Newest first. Read `status`, `error`, `destination` and `remoteError` separately.
+`remoteUnknown` flags an older remote copy whose location cannot be verified.
+`deletePending` indicates cleanup is in progress or awaiting retry.
 
-### 11.3 `GET /backup`
+### 11.3 `POST /backup`
 
-Enqueues a backup for the current user. To match the legacy endpoint, return
-`200 text/plain`:
+Enqueues a backup for the current user. The default response is plain text.
 
 ```
-We will send you an email with the export file when it is ready.
+Backup accepted. Check its status in Settings → Backups.
 ```
 
-Also support `Accept: application/json` → `{"result":true,"jobId":"…"}` for
-automation. Rate limit 1 per 10 minutes per user; if a job is already queued, return
-the same message. Ignore obvious prefetch requests and set `Cache-Control: no-store`.
-Do not include the artifact URL in the response; the email links to the authenticated
-backups page.
+For automation send `Accept: application/json` to receive
+`{"result":true,"jobId":"…","status":"queued"}`. The GET alias requires a
+JSON request. The limit is two requests per user per hour. A recent queued
+or ready job may be returned. Failed jobs are eligible for retry.
 
 ### 11.4 `GET /backup/{id}.{format}`
 
-`format` ∈ `html`, `csv` (and optionally `zip`). Owner only. Stream the stored
+`format` ∈ `html`, `csv`, `zip`. Owner only. Stream the stored
 artifact with `Content-Disposition: attachment`. 404 if unknown/expired/not owned.
 `id` is a 24-hex string; reject path traversal and overly long IDs.
 

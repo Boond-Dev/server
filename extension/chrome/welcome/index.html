@@ -11,15 +11,17 @@
 </head>
 <body>
     <style>#server-setup:not([hidden]){display:flex}</style>
-    <div id="server-setup" hidden style="position:fixed;inset:0;z-index:9999;background:#0f0f47;color:#fff;overflow:auto;padding:24px;box-sizing:border-box;font:16px/1.4 system-ui,sans-serif">
+    <div id="server-setup" role="dialog" aria-modal="true" aria-labelledby="setup-title" hidden style="position:fixed;inset:0;z-index:9999;background:#0f0f47;color:#fff;overflow:auto;padding:24px;box-sizing:border-box;font:16px/1.4 system-ui,sans-serif">
         <div style="max-width:420px;width:100%;min-width:0;margin:auto;overflow-wrap:anywhere">
-            <h2 style="margin:0 0 8px">Connect to your Boond server</h2>
-            <p style="margin:0 0 18px;opacity:.8">Enter the public URL of your Boond instance. The normal login screen opens next.</p>
+            <form novalidate>
+            <h2 id="setup-title" style="margin:0 0 8px">Connect to your Boond server</h2>
+            <p style="margin:0 0 18px;opacity:.8">Enter the API address of your Boond server. The normal login screen opens next.</p>
             <label for="server-url">Server URL</label>
             <input id="server-url" aria-describedby="server-error" type="url" inputmode="url" autocomplete="url" placeholder="https://boond.example.com"
                 style="width:100%;box-sizing:border-box;padding:12px;border-radius:8px;border:1px solid #555;background:#1b1b55;color:#fff;font:inherit" />
             <p id="server-error" role="alert" style="min-height:1.4em;color:#ff8a8a;margin:8px 0"></p>
-            <button id="save-server" type="button" class="button size-regular variant-primary" style="width:100%">Continue</button>
+            <button id="save-server" type="submit" class="button size-regular variant-primary" style="width:100%">Continue</button>
+            </form>
         </div>
     </div>
     <button id="nav-left" aria-label="Previous slide" class="button size-large variant-primary only-icon" hidden>
@@ -291,7 +293,7 @@
                     <!-- A self-hosted server signs in with email/username; the
                          Raindrop-hosted Google/Apple endpoints do not exist. The
                          link is pointed at the configured server by logic.js. -->
-                    <a href="#" id="welcome-signup" class="button size-large variant-secondary">
+                    <a hidden href="/index.html#/account/signup" id="welcome-signup" class="button size-large variant-secondary">
                         Email or Username
                     </a>
                 </div>
@@ -365,7 +367,7 @@
         </defs>
     </svg>
 
-    <script async src="logic.js"></script>
+    <script type="module" src="logic.js"></script>
 </body>
 
 

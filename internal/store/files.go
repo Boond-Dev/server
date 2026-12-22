@@ -3,6 +3,9 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/boond-dev/server/internal/domain"
 )
@@ -30,6 +33,10 @@ func (s *Store) SetRaindropFile(ctx context.Context, userID, id int64, f domain.
 	return nil
 }
 
+func (s *Store) CanSetRaindropCover(ctx context.Context, userID int64, r *domain.Raindrop) bool {
+	return s.canWriteRaindrop(ctx, userID, r)
+}
+
 func (s *Store) SetRaindropCover(ctx context.Context, userID, id int64, cover string) (*domain.Raindrop, error) {
 	r, err := s.GetRaindrop(ctx, userID, id)
 	if err != nil {
@@ -40,12 +47,17 @@ func (s *Store) SetRaindropCover(ctx context.Context, userID, id int64, cover st
 	}
 	media := append([]domain.Media{{Link: cover, Type: "image"}}, r.Media...)
 	raw, _ := json.Marshal(media)
-	_, err = s.DB.Exec(ctx, `UPDATE raindrops SET cover=$2, media=$3::jsonb, updated_at=now() WHERE id=$1`,
-		id, cover, string(raw))
+	err = s.DB.QueryRow(ctx, `UPDATE raindrops SET cover=$2, media=$3::jsonb, updated_at=now() WHERE id=$1 AND updated_at=$4 RETURNING updated_at`,
+		id, cover, string(raw), r.LastUpdate.Time).Scan(&r.LastUpdate)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.Conflict("bookmark changed during cover upload")
+	}
 	if err != nil {
 		return nil, err
 	}
-	return s.GetRaindrop(ctx, userID, id)
+	r.Cover = cover
+	r.Media = media
+	return r, nil
 }
 
 func (s *Store) SetCollectionCover(ctx context.Context, userID, id int64, cover string) (*domain.Collection, error) {
@@ -57,12 +69,16 @@ func (s *Store) SetCollectionCover(ctx context.Context, userID, id int64, cover 
 		return nil, domain.Forbidden("only the owner can set a cover")
 	}
 	raw, _ := json.Marshal([]string{cover})
-	_, err = s.DB.Exec(ctx, `UPDATE collections SET cover=$2::jsonb, updated_at=now(),
-		version=version+1, last_action=nextval('last_action_seq') WHERE id=$1`, id, string(raw))
+	err = s.DB.QueryRow(ctx, `UPDATE collections SET cover=$2::jsonb, updated_at=now(),
+		version=version+1, last_action=nextval('last_action_seq') WHERE id=$1 AND owner_id=$3 AND updated_at=$4 RETURNING updated_at`, id, string(raw), userID, c.LastUpdate.Time).Scan(&c.LastUpdate)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.Conflict("collection changed during cover upload")
+	}
 	if err != nil {
 		return nil, err
 	}
-	return s.GetCollection(ctx, userID, id)
+	c.Cover = []string{cover}
+	return c, nil
 }
 
 // ReserveFileUsage atomically checks and reserves quota. It returns false when
@@ -86,27 +102,6 @@ func (s *Store) AddFileUsage(ctx context.Context, userID, delta int64) error {
 	_, err := s.DB.Exec(ctx, `UPDATE users SET files_used_bytes=greatest(0, files_used_bytes+$2),
 		updated_at=now() WHERE id=$1`, userID, delta)
 	return err
-}
-
-func (s *Store) TrashFiles(ctx context.Context, userID int64) ([]domain.File, error) {
-	rows, err := s.DB.Query(ctx, `SELECT file_json FROM raindrops
-		WHERE owner_id=$1 AND collection_id=-99 AND file_json IS NOT NULL`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []domain.File
-	for rows.Next() {
-		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		var f domain.File
-		if json.Unmarshal(raw, &f) == nil && f.Key != "" {
-			out = append(out, f)
-		}
-	}
-	return out, rows.Err()
 }
 
 func (s *Store) FileUsage(ctx context.Context, userID int64) (int64, int64, error) {

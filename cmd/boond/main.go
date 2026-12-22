@@ -137,6 +137,9 @@ func run() error {
 	case "admin":
 		return adminCommand(context.Background(), st, cfg)
 	case "serve":
+		if (cfg.PublicURL.Scheme == "https" || cfg.APIURL.Scheme == "https") && !cfg.SecureCookies {
+			log.Warn("HTTPS configured with insecure session cookies and no application HSTS header. Remove BOOND_SECURE_COOKIES=false.")
+		}
 		if cfg.MigrateOnStart {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			err := st.Migrate(ctx)
@@ -200,8 +203,8 @@ func doctor(cfg config.Config) error {
 	if cfg.CookieSameSite == "none" && !cfg.SecureCookies {
 		warnings = append(warnings, "SameSite=None requires Secure cookies")
 	}
-	if cfg.PublicURL.Scheme == "https" && !cfg.SecureCookies {
-		warnings = append(warnings, "https public URL with insecure cookies")
+	if (cfg.PublicURL.Scheme == "https" || cfg.APIURL.Scheme == "https") && !cfg.SecureCookies {
+		warnings = append(warnings, "HTTPS public or API URL with insecure cookies")
 	}
 	if len(cfg.TrustedProxies) == 0 {
 		warnings = append(warnings, "no trusted proxies configured; X-Forwarded-For will be ignored")

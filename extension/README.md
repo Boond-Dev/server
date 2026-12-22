@@ -14,15 +14,15 @@ client. The UI is unchanged except for the server-connection layer. See
 Boond extensions use `vUpstream-bOurversion`:
 
 ```text
-6.8.6-b0.17
+6.8.6-b0.21
 ```
 
 `6.8.6` is the Boond extension version derived from the upstream client;
-`b0.17` is the Boond release suffix. The source of truth is
+`b0.21` is the Boond release suffix. The source of truth is
 [`version.json`](version.json). Browser manifests require numeric versions, so
-the manifest uses `6.8.6.17`; Chrome exposes `6.8.6-b0.17` as `version_name`.
+the manifest uses `6.8.6.21`. Chrome exposes `6.8.6-b0.21` as `version_name`.
 Firefox/AMO does not display a separate `version_name`, so its manifest version is
-numeric, but the repository and release artifacts use `6.8.6-b0.17`.
+numeric, but the repository and release artifacts use `6.8.6-b0.21`.
 
 ## How it works
 
@@ -30,12 +30,12 @@ On first install the extension opens a setup page asking for your Boond server U
 After you enter it:
 
 1. The extension requests host access to that origin.
-2. The URL is saved to extension storage and `localStorage`.
+2. The extension verifies the Boond API before saving the URL to extension storage and `localStorage`.
 3. The extension opens the normal login screen.
 4. Every API request uses `<server>/v1/`.
 
 The value is stored locally in the extension; no server URL is baked into the image.
-Changing it later requires clearing the extension's storage and reopening setup.
+Change the connection later in the extension's server settings.
 
 The `tabs` permission is included in the manifest so the toolbar icon can show the
 blue saved-page checkmark immediately. On an older build where it was optional, use

@@ -15,8 +15,8 @@ func (s *Store) MergeCollections(ctx context.Context, userID, to int64, ids []in
 	if err != nil {
 		return 0, err
 	}
-	if dest.Access.Level < 3 {
-		return 0, domain.Forbidden("no write access to destination")
+	if dest.Access.Level != 4 || dest.User.ID != userID {
+		return 0, domain.Forbidden("merge destination must belong to the source owner")
 	}
 	// Resolve the whole source subtree before opening the transaction: GetCollection
 	// takes its own pooled connection, so calling it from inside InTx can exhaust

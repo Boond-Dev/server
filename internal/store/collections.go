@@ -15,16 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-const collectionColumns = `c.id, c.owner_id, c.parent_id, c.title, c.description, c.slug,
-	c.public, c.expanded, c.view, c.sort, c.color, c.cover, c.count,
-	c.created_at, c.updated_at, c.last_action, c.version`
-
-func (s *Store) accessibleCollectionIDs(ctx context.Context, userID int64) ([]int64, map[int64]string, map[int64]int64, error) {
-	cache := cacheFrom(ctx)
-	if entry, ok := cache.get(userID); ok {
-		return entry.ids, entry.shares, entry.parents, nil
-	}
-	rows, err := s.DB.Query(ctx, `
+const accessibleIDsSQL = `
 		WITH RECURSIVE roots AS (
 			SELECT c.id FROM collections c WHERE c.owner_id = $1
 			UNION
@@ -36,7 +27,18 @@ func (s *Store) accessibleCollectionIDs(ctx context.Context, userID int64) ([]in
 			UNION
 			SELECT c.id FROM collections c JOIN tree t ON c.parent_id = t.id
 		)
-		SELECT id FROM tree`, userID)
+		SELECT id FROM tree`
+
+const collectionColumns = `c.id, c.owner_id, c.parent_id, c.title, c.description, c.slug,
+	c.public, c.expanded, c.view, c.sort, c.color, c.cover, c.count,
+	c.created_at, c.updated_at, c.last_action, c.version`
+
+func (s *Store) accessibleCollectionIDs(ctx context.Context, userID int64) ([]int64, map[int64]string, map[int64]int64, error) {
+	cache := cacheFrom(ctx)
+	if entry, ok := cache.get(userID); ok {
+		return entry.ids, entry.shares, entry.parents, nil
+	}
+	rows, err := s.DB.Query(ctx, accessibleIDsSQL, userID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -533,21 +535,31 @@ func (s *Store) DeleteCollection(ctx context.Context, userID, id int64) error {
 }
 
 func (s *Store) EmptyTrash(ctx context.Context, userID int64) error {
-	if _, err := s.DB.Exec(ctx, `DELETE FROM raindrops WHERE owner_id=$1 AND collection_id=-99`, userID); err != nil {
+	_, err := s.PurgeTrash(ctx, userID)
+	return err
+}
+
+func (s *Store) PurgeTrash(ctx context.Context, userID int64) ([]PurgedFile, error) {
+	var files []PurgedFile
+	err := s.InTx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `DELETE FROM raindrops WHERE owner_id=$1 AND collection_id=-99 RETURNING file_json,creator_id`, userID)
+		if err != nil {
+			return err
+		}
+		files, err = s.recordPurges(ctx, tx, rows)
+		if err != nil {
+			return err
+		}
+		if err = s.recountTagsTx(ctx, tx, userID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE users SET last_action=nextval('last_action_seq'), updated_at=now() WHERE id=$1`, userID)
 		return err
+	})
+	if err != nil {
+		return nil, err
 	}
-	if _, err := s.DB.Exec(ctx, `UPDATE tags SET count=(SELECT count(*) FROM raindrop_tags rt
-		JOIN raindrops r ON r.id=rt.raindrop_id
-		WHERE rt.tag_id=tags.id AND r.deleted_at IS NULL AND r.collection_id <> -99)
-		WHERE owner_id=$1`, userID); err != nil {
-		return err
-	}
-	// Without a last_action bump, open clients never learn the Trash is empty.
-	if _, err := s.DB.Exec(ctx, `UPDATE users SET last_action=nextval('last_action_seq'),
-		updated_at=now() WHERE id=$1`, userID); err != nil {
-		return err
-	}
-	return s.RefreshStats(ctx, userID)
+	return files, s.RefreshStats(ctx, userID)
 }
 
 func (s *Store) BulkCollections(ctx context.Context, userID int64, expanded *bool, sort *string, view *string) error {

@@ -266,17 +266,19 @@ type Stats struct {
 }
 
 type Backup struct {
-	ID          string   `json:"_id"`
-	Created     Time     `json:"created"`
-	Status      string   `json:"status"`
-	Formats     []string `json:"format"`
-	Size        int64    `json:"size"`
-	Error       string   `json:"error,omitempty"`
-	Destination string   `json:"destination,omitempty"`
-	RemoteError string   `json:"remoteError,omitempty"`
-	Items       int      `json:"items"`
-	Collections int      `json:"collections"`
-	Highlights  int      `json:"highlights"`
+	ID            string   `json:"_id"`
+	Created       Time     `json:"created"`
+	Status        string   `json:"status"`
+	Formats       []string `json:"format"`
+	Size          int64    `json:"size"`
+	Error         string   `json:"error,omitempty"`
+	Destination   string   `json:"destination,omitempty"`
+	RemoteError   string   `json:"remoteError,omitempty"`
+	RemoteUnknown bool     `json:"remoteUnknown,omitempty"`
+	DeletePending bool     `json:"deletePending,omitempty"`
+	Items         int      `json:"items"`
+	Collections   int      `json:"collections"`
+	Highlights    int      `json:"highlights"`
 }
 
 // UserS3Backup is a per-user S3-compatible backup destination. SecretKey is

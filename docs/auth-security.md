@@ -506,7 +506,9 @@ required to avoid enumeration.
 | Malicious archive | sandboxed renderer, sanitize, size limits, never execute scripts |
 | Privilege escalation via sharing | max(inherited, explicit), owner-only manage, tests |
 | Deleted account data leak | purge job, revoke tokens, audit |
-| Backup leakage | owner-only download, signed short-lived URLs, encryption at rest |
+| Backup leakage | authenticated owner download, private local permissions and operator-provided encryption at rest |
+
+Boond stores readable HTML, CSV and ZIP copies locally even with S3 enabled. Use an encrypted volume and restrict the storage directory to the service account. On upgrade, check existing backup directories and files for group or world access. New backup directories request mode 0700 and files 0600 on Unix. Existing permissions are preserved. On Windows, restrict the directory ACL. Verify access from an unprivileged account. Configure encryption and lifecycle rules separately for remote storage.
 
 ## 17. Security headers
 

@@ -38,7 +38,8 @@ var publicTemplate = template.Must(template.New("public").Parse(`<!doctype html>
 @media(prefers-color-scheme:dark){:root{--fg:#e8eaed;--muted:#aab;--bg:#14171a;--line:#2a2f36}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
 main{max-width:54rem;margin:0 auto;padding:2rem 1.25rem 4rem}header{border-bottom:1px solid var(--line);padding-bottom:1rem;margin-bottom:1.5rem}
-h1{font-size:1.8rem;margin:.2rem 0}.muted{color:var(--muted)}a{color:var(--accent)}
+main{overflow-wrap:anywhere}header{border-inline-start:4px solid var(--accent);padding-inline-start:1rem}
+h1{font-size:1.8rem;margin:.2rem 0}.muted{color:var(--muted)}a{color:var(--fg);text-underline-offset:.18em}
 ul.items{list-style:none;padding:0;margin:0}ul.items li{padding:1rem 0;border-bottom:1px solid var(--line)}
 ul.items h2{font-size:1.1rem;margin:0 0 .25rem}ul.items p{margin:.25rem 0}
 .tags span{display:inline-block;font-size:.8rem;border:1px solid var(--line);border-radius:999px;padding:.1rem .5rem;margin:.2rem .25rem 0 0}
@@ -151,15 +152,11 @@ func (s *Server) renderPublic(w http.ResponseWriter, r *http.Request, username, 
 		pageData.Cover = data.Cover[0]
 	}
 	if data.Total > (data.Page+1)*data.Perpage {
-		q := r.URL.Query()
-		q.Set("page", strconv.Itoa(data.Page+1))
-		pageData.Next = canonical + "?" + q.Encode()
+		pageData.Next = publicPagerURL(canonical, r.URL, data.Page+1, embed)
 		pageData.HasPages = true
 	}
 	if data.Page > 0 {
-		q := r.URL.Query()
-		q.Set("page", strconv.Itoa(data.Page-1))
-		pageData.Prev = canonical + "?" + q.Encode()
+		pageData.Prev = publicPagerURL(canonical, r.URL, data.Page-1, embed)
 		pageData.HasPages = true
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -177,6 +174,15 @@ func (s *Server) renderPublic(w http.ResponseWriter, r *http.Request, username, 
 		return
 	}
 	_, _ = w.Write(buf.Bytes())
+}
+
+func publicPagerURL(canonical string, current *url.URL, page int, embed bool) string {
+	q := current.Query()
+	q.Set("page", strconv.Itoa(page))
+	if embed {
+		q.Set("embed", "1")
+	}
+	return canonical + "?" + q.Encode()
 }
 
 func (s *Server) publicFeed(w http.ResponseWriter, r *http.Request) {

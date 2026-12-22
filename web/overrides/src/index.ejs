@@ -2,7 +2,7 @@
 <html>
 <head>
 	<meta http-equiv="Content-type" content="text/html; charset=utf-8"/>
-	<meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, maximum-scale=1.0, user-scalable=0" />
+	<meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0" />
 	<meta name="color-scheme" content="dark light" />
 	<meta name="darkreader-lock" />
 	
@@ -13,11 +13,7 @@
 		<meta name="description" content="All-in-one bookmark manager">
 
 		<!-- security -->
-		<meta http-equiv="Content-Security-Policy" content="default-src *; script-src 'self' <%= require('./config/csp.js').hosts %> <%= process.env.NODE_ENV === 'development' ? '\'unsafe-inline\' \'unsafe-eval\'' : '' %>; style-src 'self' 'unsafe-inline'; img-src * blob: data:; object-src 'self' up.raindrop.io;">
-		
-		<!-- native apps -->
-		<meta name='apple-itunes-app' content='app-id=1021913807' />
-		<meta name='google-play-app' content='app-id=io.raindrop.raindropio' />
+		<meta http-equiv="Content-Security-Policy" content="default-src *; script-src 'self' <%= require('./config/csp.js').hosts %> <%= process.env.NODE_ENV === 'development' ? '\'unsafe-inline\' \'unsafe-eval\'' : '' %>; style-src 'self' 'unsafe-inline'; img-src * blob: data:; object-src 'self';">
 		
 		<!-- icons -->
 		<link rel='icon' href='<%= require("./assets/brand/favicon.ico").default %>' />
@@ -26,7 +22,6 @@
 
 		<!-- og/twitter cards -->
 		<meta name='twitter:card' content='app' />
-		<meta name='twitter:site' content='@raindrop_io' />
 		<meta name='twitter:description' content='All in One Bookmark Manager. For your inspiration, read later, media and stuff.' />
 		<meta name='twitter:image' content='<%= require("./assets/brand/og.png").default %>' />
 		<meta property='og:type' content='product' />

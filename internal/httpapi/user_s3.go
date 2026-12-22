@@ -208,6 +208,45 @@ func (s *Server) s3ForUser(ctx context.Context, userID int64) (*s3backup.Client,
 	return nil, "", nil
 }
 
+func (s *Server) uploadRemote(ctx context.Context, client *s3backup.Client, userID int64, id, destination string, data []byte) error {
+	release, err := s.store.LeaseBackupRemote(ctx, userID, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+	ctx, cancelUpload := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancelUpload()
+	location := client.Location(userID, id)
+	if err := s.store.SetBackupRemote(ctx, userID, id, destination, location, "S3 upload pending"); err != nil {
+		return err
+	}
+	err = client.UploadBackup(ctx, userID, id, data)
+	failure := ""
+	if err != nil {
+		failure = err.Error()
+	}
+	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if recordErr := s.store.SetBackupRemote(finish, userID, id, destination, location, failure); recordErr != nil {
+		return recordErr
+	}
+	return err
+}
+
+func (s *Server) backupClient(ctx context.Context, userID int64, id, destination string) (*s3backup.Client, error) {
+	client, err := s.s3ForBackupDestination(ctx, userID, destination)
+	if err != nil {
+		return nil, err
+	}
+	if client == nil {
+		return nil, errors.New("no remote destination")
+	}
+	if err := s.store.CheckBackupLocation(ctx, userID, id, destination, client.Location(userID, id)); err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
 func (s *Server) s3ForBackupDestination(ctx context.Context, userID int64, destination string) (*s3backup.Client, error) {
 	switch destination {
 	case "operator":
@@ -265,12 +304,10 @@ func (s *Server) uploadBackupToS3(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, domain.NewError(http.StatusRequestEntityTooLarge, "file_size_limit", "backup too large"))
 		return
 	}
-	if err := client.UploadBackup(r.Context(), u.ID, id, data); err != nil {
-		_ = s.store.SetBackupRemote(r.Context(), u.ID, id, destination, err.Error())
+	if err := s.uploadRemote(r.Context(), client, u.ID, id, destination, data); err != nil {
 		s.fail(w, r, domain.NewError(http.StatusBadGateway, "s3_upload_failed", err.Error()))
 		return
 	}
-	_ = s.store.SetBackupRemote(r.Context(), u.ID, id, destination, "")
 	s.audit(r, "user.s3.upload", id, map[string]any{"destination": destination})
 	writeJSON(w, http.StatusOK, map[string]any{"result": true, "destination": destination})
 }
@@ -290,13 +327,16 @@ func (s *Server) deleteBackupFromS3(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, domain.NotFound("backup not found"))
 		return
 	}
-	destination := b.Destination
-	var client *s3backup.Client
-	if destination == "user" || destination == "operator" {
-		client, err = s.s3ForBackupDestination(r.Context(), u.ID, destination)
-	} else {
-		client, destination, err = s.s3ForUser(r.Context(), u.ID)
+	release, err := s.store.LeaseBackupRemote(r.Context(), u.ID, id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
 	}
+	defer release()
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
+	defer cancel()
+	destination := b.Destination
+	client, err := s.backupClient(r.Context(), u.ID, id, destination)
 	if err != nil {
 		s.fail(w, r, domain.NewError(http.StatusBadGateway, "s3_unavailable", err.Error()))
 		return
@@ -305,12 +345,13 @@ func (s *Server) deleteBackupFromS3(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, domain.NewError(http.StatusConflict, "s3_not_configured", "no S3 backup destination is configured"))
 		return
 	}
-	if err := client.DeleteBackup(r.Context(), u.ID, id); err != nil {
+	if err := client.DeleteBackup(ctx, u.ID, id); err != nil {
 		s.fail(w, r, domain.NewError(http.StatusBadGateway, "s3_delete_failed", err.Error()))
 		return
 	}
-	if b.Destination == destination {
-		_ = s.store.SetBackupRemote(r.Context(), u.ID, id, "local", "")
+	if err := s.store.ClearBackupRemote(r.Context(), u.ID, id, client.Location(u.ID, id)); err != nil {
+		s.fail(w, r, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"result": true})
 }

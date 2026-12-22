@@ -135,17 +135,20 @@ func (s *Store) execRaindropUpdateTx(ctx context.Context, tx pgx.Tx, userID int6
 	if p.input.Reminder != nil {
 		reminderReset = ", reminder_sent_at=NULL"
 	}
-	_, err := tx.Exec(ctx, `UPDATE raindrops SET collection_id=$2, owner_id=$3, title=$4,
+	tag, err := tx.Exec(ctx, `UPDATE raindrops SET collection_id=$2, owner_id=$3, title=$4,
 		excerpt=$5, note=$6, link=$7, canonical_url=$8, duplicate_key=$9, domain=$10,
 		type=$11, cover=$12, media=$13::jsonb, important=$14, removed=$15,
-		order_index=$16, reminder_at=$17, trashed_from_collection_id=$18`+reminderReset+`, updated_at=now()`+duplicateClause+`
-		WHERE id=$1 AND deleted_at IS NULL`,
+		order_index=$16, reminder_at=$17, trashed_from_collection_id=$18`+reminderReset+`, updated_at=greatest(clock_timestamp(),updated_at+interval '1 microsecond')`+duplicateClause+`
+		WHERE id=$1 AND deleted_at IS NULL AND updated_at=$19`,
 		current.ID, current.CollectionID, current.User.ID, current.Title, current.Excerpt,
 		current.Note, norm.Link, norm.Link, norm.DuplicateKey, norm.Domain, current.Type,
 		nullString(current.Cover), string(mediaJSON), current.Important, current.CollectionID == -99,
-		current.Order, reminder, nullInt64(p.trashedFrom))
+		current.Order, reminder, nullInt64(p.trashedFrom), current.LastUpdate.Time)
 	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.Conflict("bookmark changed during edit, reload and retry")
 	}
 	key := norm.DuplicateKey
 	if current.CollectionID == -99 {
@@ -221,6 +224,7 @@ func (s *Store) BatchUpdateRaindrops(ctx context.Context, userID, collectionID i
 	if len(ids) == 0 {
 		return 0, nil
 	}
+	ids = uniqueRaindropIDs(ids)
 	prepared := make([]*preparedUpdate, 0, len(ids))
 	for _, id := range ids {
 		current, err := s.GetRaindrop(ctx, userID, id)

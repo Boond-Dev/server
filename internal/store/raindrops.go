@@ -119,7 +119,7 @@ func (s *Store) ListRaindrops(ctx context.Context, userID, collectionID int64, s
 	}
 	// Two batched queries instead of two per row: a 50-item page used to cost 101
 	// round trips.
-	if err := s.loadBatchTagsAndHighlights(ctx, userID, items); err != nil {
+	if err := loadBatchTagsAndHighlights(ctx, s.DB, userID, items); err != nil {
 		return nil, 0, err
 	}
 	return items, total, nil
@@ -127,7 +127,7 @@ func (s *Store) ListRaindrops(ctx context.Context, userID, collectionID int64, s
 
 // loadBatchTagsAndHighlights fills Tags and Highlights for a whole page with two
 // queries (one per relation) instead of two per raindrop.
-func (s *Store) loadBatchTagsAndHighlights(ctx context.Context, userID int64, items []*domain.Raindrop) error {
+func loadBatchTagsAndHighlights(ctx context.Context, db exportReader, userID int64, items []*domain.Raindrop) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -140,7 +140,7 @@ func (s *Store) loadBatchTagsAndHighlights(ctx context.Context, userID int64, it
 		item.Highlights = []domain.Highlight{}
 	}
 
-	tagRows, err := s.DB.Query(ctx, `SELECT rt.raindrop_id, t.display_name FROM raindrop_tags rt
+	tagRows, err := db.Query(ctx, `SELECT rt.raindrop_id, t.display_name FROM raindrop_tags rt
 		JOIN tags t ON t.id=rt.tag_id WHERE rt.raindrop_id = ANY($1)
 		ORDER BY rt.raindrop_id, lower(t.display_name)`, ids)
 	if err != nil {
@@ -162,7 +162,7 @@ func (s *Store) loadBatchTagsAndHighlights(ctx context.Context, userID int64, it
 		return err
 	}
 
-	highlightRows, err := s.DB.Query(ctx, `SELECT raindrop_id, id, text, note, color, position,
+	highlightRows, err := db.Query(ctx, `SELECT raindrop_id, id, text, note, color, position,
 		created_at, updated_at FROM highlights
 		WHERE raindrop_id = ANY($1) AND user_id=$2
 		ORDER BY raindrop_id, created_at`, ids, userID)
@@ -211,42 +211,20 @@ func (s *Store) GetRaindrop(ctx context.Context, userID, id int64) (*domain.Rain
 }
 
 func (s *Store) DeleteRaindrop(ctx context.Context, userID, id int64) error {
-	current, err := s.GetRaindrop(ctx, userID, id)
-	if err != nil {
-		return err
-	}
-	if !s.canWriteRaindrop(ctx, userID, current) {
-		return domain.Forbidden("no write access")
-	}
-	err = s.InTx(ctx, func(tx pgx.Tx) error {
-		if current.CollectionID == -99 {
-			if _, err := tx.Exec(ctx, `DELETE FROM raindrops WHERE id=$1`, id); err != nil {
-				return err
-			}
-		} else {
-			if _, err := tx.Exec(ctx, `UPDATE raindrops SET trashed_from_collection_id=collection_id,
-				collection_id=-99, removed=TRUE, updated_at=now() WHERE id=$1`, id); err != nil {
-				return err
-			}
+	_, _, err := s.BatchDeleteRaindrops(ctx, userID, 0, []int64{id}, false, "")
+	return err
+}
+
+func uniqueRaindropIDs(ids []int64) []int64 {
+	seen := make(map[int64]bool, len(ids))
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE collections SET count=(SELECT count(*) FROM raindrops
-			WHERE collection_id=$1 AND deleted_at IS NULL), updated_at=now(),
-			version=version+1, last_action=nextval('last_action_seq') WHERE id=$1`, current.CollectionID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE tags SET count=(SELECT count(*) FROM raindrop_tags rt
-			JOIN raindrops r ON r.id=rt.raindrop_id
-			WHERE rt.tag_id=tags.id AND r.deleted_at IS NULL AND r.collection_id <> -99)
-			WHERE owner_id=$1`, current.User.ID); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `UPDATE users SET last_action=nextval('last_action_seq'), updated_at=now() WHERE id=$1`, userID)
-		return err
-	})
-	if err != nil {
-		return err
 	}
-	return s.RefreshStats(ctx, current.User.ID)
+	return out
 }
 
 func (s *Store) allScopeIDs(ctx context.Context, userID, collectionID int64, search string) ([]int64, error) {
@@ -267,7 +245,7 @@ func (s *Store) allScopeIDs(ctx context.Context, userID, collectionID int64, sea
 }
 
 // PurgedFile describes a blob that became unreachable because its raindrop was
-// hard-deleted. The caller removes it from storage and returns the quota.
+// hard-deleted. Its quota has already been returned by the transaction.
 type PurgedFile struct {
 	Key   string
 	Size  int64
@@ -288,6 +266,7 @@ func (s *Store) BatchDeleteRaindrops(ctx context.Context, userID, collectionID i
 	if len(ids) == 0 {
 		return 0, nil, nil
 	}
+	ids = uniqueRaindropIDs(ids)
 	items := make([]*domain.Raindrop, 0, len(ids))
 	for _, id := range ids {
 		item, err := s.GetRaindrop(ctx, userID, id)
@@ -307,16 +286,26 @@ func (s *Store) BatchDeleteRaindrops(ctx context.Context, userID, collectionID i
 	err := s.InTx(ctx, func(tx pgx.Tx) error {
 		for _, item := range items {
 			if item.CollectionID == -99 {
-				if _, err := tx.Exec(ctx, `DELETE FROM raindrops WHERE id=$1`, item.ID); err != nil {
+				rows, err := tx.Query(ctx, `DELETE FROM raindrops WHERE id=$1 AND collection_id=-99 AND owner_id=$2 AND updated_at=$3 RETURNING file_json,creator_id`, item.ID, userID, item.LastUpdate.Time)
+				if err != nil {
 					return err
 				}
-				if item.File != nil && item.File.Key != "" {
-					purged = append(purged, PurgedFile{Key: item.File.Key, Size: item.File.Size, Owner: item.User.ID})
+				removed, err := s.recordPurges(ctx, tx, rows)
+				if err != nil {
+					return err
 				}
+				if rows.CommandTag().RowsAffected() != 1 {
+					return domain.Conflict("bookmark changed during delete")
+				}
+				purged = append(purged, removed...)
 			} else {
-				if _, err := tx.Exec(ctx, `UPDATE raindrops SET trashed_from_collection_id=collection_id,
-					collection_id=-99, removed=TRUE, updated_at=now() WHERE id=$1`, item.ID); err != nil {
+				tag, err := tx.Exec(ctx, `UPDATE raindrops SET trashed_from_collection_id=collection_id,
+					collection_id=-99, removed=TRUE, updated_at=now() WHERE id=$1 AND updated_at=$2 AND collection_id=$3`, item.ID, item.LastUpdate.Time, item.CollectionID)
+				if err != nil {
 					return err
+				}
+				if tag.RowsAffected() != 1 {
+					return domain.Conflict("bookmark changed during delete")
 				}
 			}
 			if item.CollectionID > 0 {

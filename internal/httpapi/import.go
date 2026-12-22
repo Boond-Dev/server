@@ -42,10 +42,13 @@ type importBookmark struct {
 	Reminder *domain.Reminder `json:"reminder,omitempty"`
 	Order    float64          `json:"order,omitempty"`
 	// Trashed marks items that were in Trash when the backup was taken.
-	Trashed bool `json:"trashed,omitempty"`
+	Trashed     bool  `json:"trashed,omitempty"`
+	TrashedFrom int64 `json:"trashedFrom,omitempty"`
 }
 
 type importNode struct {
+	SourceID  int64            `json:"sourceId,omitempty"`
+	System    bool             `json:"system,omitempty"`
 	Title     string           `json:"title"`
 	Folders   []*importNode    `json:"folders"`
 	Bookmarks []importBookmark `json:"bookmarks"`
@@ -60,11 +63,18 @@ type importCounts struct {
 }
 
 func (s *Server) importFile(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
-	if !ok {
-		return
+	if _, ok := s.requireUser(w, r); ok {
+		s.readImport(w, r, 0)
 	}
-	_ = u
+}
+
+func (s *Server) importCommit(w http.ResponseWriter, r *http.Request) {
+	if u, ok := s.requireSessionUser(w, r); ok {
+		s.readImport(w, r, u.ID)
+	}
+}
+
+func (s *Server) readImport(w http.ResponseWriter, r *http.Request, commitUser int64) {
 	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxUploadBytes+(2<<20))
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		s.fail(w, r, domain.NewError(http.StatusRequestEntityTooLarge, "file_size_limit", "File size limit"))
@@ -112,7 +122,11 @@ func (s *Server) importFile(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, domain.NewError(http.StatusUnprocessableEntity, "file_invalid", "File is too large"))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"result": true, "items": items, "count": counts})
+	if commitUser != 0 {
+		s.commitImport(w, r, commitUser, items, data)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"result": true, "items": items, "count": counts, "importId": platform.RandomHex(16)})
 }
 
 // importItems returns the client-facing root folders. The parser uses a
@@ -126,7 +140,7 @@ func importItems(root *importNode) []*importNode {
 	items := append([]*importNode{}, root.Folders...)
 	if len(root.Bookmarks) > 0 {
 		items = append(items, &importNode{
-			Title: "Unsorted", Folders: []*importNode{}, Bookmarks: root.Bookmarks,
+			Title: "Unsorted", System: true, Folders: []*importNode{}, Bookmarks: root.Bookmarks,
 		})
 	}
 	return items
@@ -547,6 +561,7 @@ func parseBackupJSON(m map[string]any) (*importNode, error) {
 		if _, dup := nodes[id]; dup {
 			return nil, fmt.Errorf("backup has duplicate collection id %d", id)
 		}
+		n.SourceID = id
 		nodes[id] = n
 		parents[id] = int64Field(c, "parentId")
 		order = append(order, id)
@@ -574,6 +589,9 @@ func parseBackupJSON(m map[string]any) (*importNode, error) {
 			if !ok {
 				continue
 			}
+			// The versioned manifest distinguishes notes from descriptions,
+			// even when the description is empty.
+			b.Note, b.Excerpt = stringField(item, "note"), stringField(item, "excerpt")
 			collectionID := int64Field(item, "collectionId")
 			if n := nodes[collectionID]; n != nil {
 				n.Bookmarks = append(n.Bookmarks, b)
@@ -727,6 +745,7 @@ func parseJSONBookmark(m map[string]any) (importBookmark, bool) {
 	// Items that were in Trash keep that state so a restore is faithful; the
 	// collection itself is dropped because Trash is per account.
 	b.Trashed = int64Field(m, "collectionId") == -99
+	b.TrashedFrom = int64Field(m, "trashedFrom")
 	if b.Excerpt == "" && b.Note != "" && stringField(m, "excerpt") == "" {
 		// Backwards compatibility with JSON exports that used "note" for
 		// the description field.

@@ -1,172 +1,44 @@
-import { call, put, select, takeLatest } from 'redux-saga/effects'
-import _ from 'lodash-es'
+import { call, put, select, takeLatest, takeLeading } from 'redux-saga/effects'
 import Api from '../modules/api'
 import * as c from '../constants/import'
-import { loadCollections, removeAllCollections } from './collections/items'
-import { createCollection } from './collections/single'
+import { loadCollections } from './collections/items'
+
+// Keep the original File out of persisted Redux state. Retrying the same
+// request uses the preview's receipt ID, even if the first response was lost.
+let preview
 
 export default function* () {
-	yield takeLatest(c.IMPORT_FILE_UPLOAD_REQ, fileUpload)
-	yield takeLatest(c.IMPORT_PARCEL_SAVE_REQ, parcelSave)
+    yield takeLatest(c.IMPORT_FILE_UPLOAD_REQ, fileUpload)
+    yield takeLeading(c.IMPORT_PARCEL_SAVE_REQ, parcelSave)
+    yield takeLatest([c.IMPORT_CANCEL, 'RESET'], function* () { preview = undefined })
 }
 
 function* fileUpload({ file, ignore=false, onSuccess, onFail }) {
     if (ignore) return
-
-	try{
-		const { items=[], count } = yield call(Api.upload, 'import/file', { import: file }, { timeout: 0 }, 3)
-
-		yield put({
-			type: c.IMPORT_FILE_UPLOAD_SUCCESS,
-			items,
-			count,
-			onSuccess, onFail
-		});
-	} catch (error) {
-		yield put({
-			type: c.IMPORT_FILE_UPLOAD_ERROR,
-			error,
-			onSuccess, onFail
-		});
-	}
+    preview = undefined
+    try {
+        const { items=[], count, importId } = yield call(Api.upload, 'import/file', { import: file }, { timeout: 0 }, 3)
+        if (!importId) throw new Error('Update the Boond server to enable safe imports.')
+        preview = { import: file, importId }
+        yield put({ type: c.IMPORT_FILE_UPLOAD_SUCCESS, items, count, onSuccess, onFail })
+    } catch (error) {
+        yield put({ type: c.IMPORT_FILE_UPLOAD_ERROR, error, onSuccess, onFail })
+    }
 }
 
 function* parcelSave({ ignore=false, onSuccess, onFail }) {
-	if (ignore) return
-	
-	try{
-		yield loadCollections({})
-		yield from_scratch()
-		yield process()
-
-		//done
-		yield put({
-			type: c.IMPORT_PARCEL_SAVE_SUCCESS,
-			onSuccess, onFail
-		})
-	}catch (error) {
-		yield put({
-			type: c.IMPORT_PARCEL_SAVE_ERROR,
-			error,
-			onSuccess, onFail
-		})
-	}
-}
-
-//remove all my collections if mode is from_scratch
-function* from_scratch() {
-	const { import: { mode } } = yield select()
-	if (mode !== 'from_scratch') return
-
-	yield removeAllCollections({})
-}
-
-function* process(items, parentId) {
-	const state = yield select()
-
-	//get collections user can write to
-	const existingCollections = _.filter(
-		state.collections.items,
-		({ _id, access: { level } })=>_id > 0 && level >= 3
-	)
-
-	//import state
-	let { import: { file, mode } } = state
-
-	//process each
-	for(const { title='', folders=[], bookmarks=[] } of items||file.items){
-		// Boond exports its system Unsorted folder as a normal root folder.
-		// Keep those bookmarks in the system Unsorted collection instead of
-		// creating a visible "Unsorted" collection.
-		const isSystemUnsorted = !parentId && String(title).trim().toLowerCase() === 'unsorted'
-		const collection = isSystemUnsorted
-			? { _id: -1 }
-			: yield ensureCollection(
-				mode, 
-				{ title, parentId }, 
-				existingCollections
-			)
-
-		if (!collection)
-			throw new Error(`can't create collection ${JSON.stringify({ mode, title, parentId })}`)
-
-		//increment progress for 1 collection
-		yield put({
-			type: c.IMPORT_PARCEL_SAVE_PROGRESS,
-			folders: 1
-		})
-
-		//save all bookmarks
-		yield processBookmarks(
-			mode,
-			bookmarks,
-			collection._id
-		)
-
-		//process deeper
-		if (folders)
-			yield process(folders, collection._id)
-	}
-}
-
-//find or create collection
-function* ensureCollection(mode, obj, existingCollections) {
-	//try to find existing collection with same name and parent
-	if (mode === 'new'){
-		const found = (
-			obj.parentId ?
-				existingCollections
-					.filter(({parentId}) => parentId == obj.parentId) :
-				existingCollections
-		)
-			.find(({ title })=>title === obj.title)
-
-		if (found)
-			return found
-	}
-
-	//create new collection if nothing found
-	return yield createCollection({
-		obj
-	})
-}
-
-//process bookmarks by chunks
-function* processBookmarks(mode, bookmarks, collectionId) {
-	const chunks = _.chunk(bookmarks, 500) //be sure that larger number - larger chance that all of them crash/timeout/etc
-
-	for(const chunk of chunks){
-		let items = chunk.map(item=>({
-			...item,
-			collectionId,
-			pleaseParse: {
-				weight: bookmarks.length,
-				disableNotification: false
-			}
-		}))
-
-		//prevent duplicates
-		if (mode === 'new'){
-			const { duplicates=[] } = yield call(Api.post, 'import/url/exists', {
-				urls: items.map(({ link })=>link)
-			}, { timeout: 0 }, 3)
-
-			if (duplicates.length)
-				items = items.filter(({ link })=>
-					!duplicates.some(dup=>
-						dup.link == link
-					)
-				)
-		}
-
-		//create bookmarks
-		if (items.length)
-			yield call(Api.post, 'raindrops', { items }, { timeout: 0 }, 3)
-
-		//update progress
-		yield put({
-			type: c.IMPORT_PARCEL_SAVE_PROGRESS,
-			bookmarks: chunk.length
-		})
-	}
+    if (ignore) return
+    try {
+        const { mode, file } = yield select(state => state.import)
+        if (!preview) throw new Error('Select the file again to import it.')
+        const current = preview
+        yield call(Api.upload, 'import/commit', { ...current, mode }, { timeout: 0 }, 3)
+        if (preview !== current) return
+        preview = undefined
+        yield put({ type: c.IMPORT_PARCEL_SAVE_PROGRESS, ...file.count })
+        yield loadCollections({})
+        yield put({ type: c.IMPORT_PARCEL_SAVE_SUCCESS, onSuccess, onFail })
+    } catch (error) {
+        yield put({ type: c.IMPORT_PARCEL_SAVE_ERROR, error, onSuccess, onFail })
+    }
 }

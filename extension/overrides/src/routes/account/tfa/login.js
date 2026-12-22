@@ -56,6 +56,7 @@ export default function PageAccountTfaLogin() {
                     autoCapitalize='none'
                     spellCheck='false'
                     name='code'
+                    aria-label={t.s('enterTotp') + ' / ' + t.s('recoveryCode')}
                     placeholder={`${t.s('enterTotp')} / ${t.s('recoveryCode')}`}
                     value={code}
                     onChange={onChangeCodeField} />
@@ -84,8 +85,7 @@ export default function PageAccountTfaLogin() {
                     <Button 
                         as={Link}
                         variant='link'
-                        to={`/account/tfa/revoke/${token}`}
-                        tabIndex='1'>
+                        to={`/account/tfa/revoke/${token}`}>
                         {t.s('disable')}
                     </Button>
 

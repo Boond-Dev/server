@@ -94,11 +94,13 @@ func (s *Store) prepareRaindrop(ctx context.Context, userID int64, in domain.Rai
 func (s *Store) insertRaindropTx(ctx context.Context, tx pgx.Tx, userID int64, p *preparedRaindrop, batch bool) (int64, error) {
 	order := p.order
 	if !p.explicitOrder {
-		_ = tx.QueryRow(ctx, `SELECT coalesce(max(order_index),0)+1 FROM raindrops
-			WHERE collection_id=$1 AND deleted_at IS NULL`, p.collectionID).Scan(&order)
+		if err := tx.QueryRow(ctx, `SELECT coalesce(max(order_index),0)+1 FROM raindrops
+			WHERE collection_id=$1 AND owner_id=$2 AND deleted_at IS NULL`, p.collectionID, p.ownerID).Scan(&order); err != nil {
+			return 0, err
+		}
 	} else {
-		if _, err := tx.Exec(ctx, `UPDATE raindrops SET order_index=order_index+1
-			WHERE collection_id=$1 AND order_index >= $2 AND deleted_at IS NULL`, p.collectionID, order); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE raindrops SET order_index=order_index+1, updated_at=clock_timestamp()
+			WHERE collection_id=$1 AND order_index >= $2 AND owner_id=$3 AND deleted_at IS NULL`, p.collectionID, order, p.ownerID); err != nil {
 			return 0, err
 		}
 	}

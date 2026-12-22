@@ -321,6 +321,7 @@ func (s *Server) importRoutes(r chi.Router) {
 	r.Get("/url/iframeable", s.iframeable)
 	r.Put("/file", s.importFile)
 	r.Post("/file", s.importFile)
+	r.Put("/commit", s.importCommit)
 }
 
 func (s *Server) oauthRoutes(r chi.Router) {

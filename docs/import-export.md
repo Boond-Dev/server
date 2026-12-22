@@ -5,14 +5,18 @@ behaviour.
 
 ## 1. Import principles
 
-- Import parsing is **read-only**. The server parses a file into a tree; the client
-  creates collections and raindrops itself. This matches the official client
-  (`app:src/data/sagas/import.js#L64-L166`).
-- Duplicate detection is client-driven via `import/url/exists`, but the server MUST
-  return the full duplicate list so the client can filter.
-- Never overwrite existing bookmarks during import. The client's "new" mode skips
-  duplicates; "from_scratch" deletes collections first (client-side).
-- Parsing must be deterministic and fixture-tested. Store no intermediate import state.
+- Preview with `PUT /v1/import/file`. This is read-only. The client keeps the
+  original file in memory and sends it again with the preview ID and chosen
+  mode to `PUT /v1/import/commit` when the user confirms.
+- The server validates and saves the full tree in one transaction. In `new`
+  mode it skips live duplicate URLs and restricts reuse to private owned
+  collections with the same name and parent. In `all` mode it creates new
+  private collections. The `from_scratch` mode replaces owned collections
+  and moves existing live items to Trash only if the import succeeds.
+- Keep a per-user receipt for completed imports so a lost response can be
+  retried safely. The receipt contains no file or bookmark content.
+- Older clients can still preview files and use the batch endpoints. Upgrade
+  the server first, then refresh web and extension clients to use atomic import.
 
 ## 2. Supported formats
 
@@ -26,11 +30,11 @@ behaviour.
 | TXT | lines that parse as URLs | none (Unsorted) | none | one URL per line |
 | JSON | array/object detection | varies | varies | Raindrop, Pinboard, Omnivore, Toby, Anybox |
 | ENEX | `<en-export` | notebooks → folders | `<tag>` | Evernote web clips with source URL only |
-| ZIP | `PK\x03\x04` | contained file | — | one supported file inside; 300 MB expanded cap |
+| ZIP | `PK\x03\x04` | contained file | — | prefers the backup manifest, 64 MiB per expanded member |
 
-Maximum upload 300 MB, maximum expanded 2 GiB, max 100k nodes, max 120 s parse.
-Reject unsupported: 422 `file_invalid`. Too large: 413 `file_size_limit`. A malformed
-file: 422 `parse_failed` with a line/offset when possible.
+Upload up to the smaller of 64 MiB and the configured upload limit. The server
+accepts up to 100,000 bookmarks and 100,000 folders. Oversized uploads receive
+413 `file_size_limit`. Unsupported files receive 422 `file_invalid`.
 
 ## 3. Response tree
 

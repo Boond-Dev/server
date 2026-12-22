@@ -68,10 +68,11 @@ export default function ExtensionSignIn() {
                     <Alert variant='danger'>{error}</Alert>
                 ) : null}
 
-                <Label>{t.s('emailOrUsername')}</Label>
+                <Label id='login-name'>{t.s('emailOrUsername')}</Label>
                 <Text
                     type='text'
                     name='email'
+                    aria-labelledby='login-name'
                     autoFocus
                     required
                     inputMode='email'
@@ -82,19 +83,19 @@ export default function ExtensionSignIn() {
                     onChange={onChangeEmail} />
 
                 <Label>
-                    {t.s('password')}
+                    <span id='login-password'>{t.s('password')}</span>
                     <Button
                         as={Link}
                         size='small'
                         variant='link'
-                        to='/account/lost'
-                        tabIndex='1'>
+                        to='/account/lost'>
                         {t.s('recoverPassword')}
                     </Button>
                 </Label>
                 <Text
                     type='password'
                     name='password'
+                    aria-labelledby='login-password'
                     required
                     autoComplete='current-password'
                     value={password}

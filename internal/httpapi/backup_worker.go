@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -10,8 +11,37 @@ import (
 // It is separated from New so tests and handlers never spawn workers.
 func (s *Server) StartBackgroundWorkers(ctx context.Context) {
 	go s.limiterCleanupLoop(ctx)
+	go s.blobCleanupLoop(ctx)
+	go s.backupMaintenanceLoop(ctx)
 	if s.cfg.AutoBackup {
 		go s.autoBackupLoop(ctx)
+	}
+}
+
+// Interrupted jobs and failed deletes must recover even if automatic backups
+// are disabled and nobody requests another backup.
+func (s *Server) backupMaintenanceLoop(ctx context.Context) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		pending, err := s.store.BackupMaintenance(ctx)
+		if err != nil {
+			s.log.Error("backup maintenance", "error", err)
+		} else {
+			for _, b := range pending {
+				if ctx.Err() != nil {
+					return
+				}
+				if err := s.removeBackup(ctx, b.UserID, b.ID); err != nil {
+					s.log.Error("retry backup cleanup", "backup_id", b.ID, "error", err)
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }
 
@@ -82,7 +112,6 @@ func (s *Server) autoBackupSweep(ctx context.Context) {
 		if user.Email != "" {
 			s.sendEmail(user.Email, "Your Boond backup is ready", "An automatic backup is ready in Settings → Backups.")
 		}
-		s.pruneBackups(ctx, id)
 	}
 }
 
@@ -90,22 +119,49 @@ func (s *Server) pruneBackups(ctx context.Context, userID int64) {
 	if s.cfg.BackupRetention < 1 {
 		return
 	}
-	items, err := s.store.ListBackups(ctx, userID)
+	items, err := s.store.PrunableBackups(ctx, userID, s.cfg.BackupRetention)
 	if err != nil {
+		s.log.Error("list expired backups", "error", err)
 		return
 	}
-	for i, b := range items {
-		if i < s.cfg.BackupRetention {
-			continue
+	for _, b := range items {
+		if err := s.removeBackup(ctx, userID, b.ID); err != nil {
+			s.log.Error("backup cleanup pending", "backup_id", b.ID, "error", err)
 		}
-		for _, ext := range []string{"html", "csv", "zip"} {
-			_ = s.blobs.Delete(fmt.Sprintf("backups/%d/%s/backup.%s", userID, b.ID, ext))
-		}
-		if b.Destination != "" && b.Destination != "local" {
-			if client, err := s.s3ForBackupDestination(ctx, userID, b.Destination); err == nil && client != nil {
-				_ = client.DeleteBackup(ctx, userID, b.ID)
-			}
-		}
-		_ = s.store.DeleteBackup(ctx, userID, b.ID)
 	}
+}
+
+func (s *Server) removeBackup(ctx context.Context, userID int64, id string) error {
+	if s.blobs == nil {
+		return errors.New("backup storage unavailable")
+	}
+	release, err := s.store.LeaseBackupRemote(ctx, userID, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	destination, err := s.store.MarkBackupDeleting(ctx, userID, id)
+	if err != nil {
+		return err
+	}
+	if destination != "" && destination != "local" {
+		client, err := s.backupClient(ctx, userID, id, destination)
+		if err != nil {
+			return err
+		}
+		if err := client.DeleteBackup(ctx, userID, id); err != nil {
+			return err
+		}
+		if err := s.store.ClearBackupRemote(ctx, userID, id, client.Location(userID, id)); err != nil {
+			return err
+		}
+	}
+	for _, ext := range []string{"html", "csv", "zip"} {
+		if err := s.blobs.Delete(fmt.Sprintf("backups/%d/%s/backup.%s", userID, id, ext)); err != nil {
+			return err
+		}
+	}
+	return s.store.DeleteBackup(ctx, userID, id)
 }

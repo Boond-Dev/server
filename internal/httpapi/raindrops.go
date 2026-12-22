@@ -263,15 +263,12 @@ func (s *Server) deleteRaindrop(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	item, _ := s.store.GetRaindrop(r.Context(), u.ID, id)
-	if err := s.store.DeleteRaindrop(r.Context(), u.ID, id); err != nil {
+	_, purged, err := s.store.BatchDeleteRaindrops(r.Context(), u.ID, 0, []int64{id}, false, "")
+	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	if item != nil && item.CollectionID == -99 && item.File != nil && item.File.Key != "" && s.blobs != nil {
-		_ = s.blobs.Delete(item.File.Key)
-		_ = s.store.AddFileUsage(r.Context(), u.ID, -item.File.Size)
-	}
+	s.cleanupPurges(r.Context(), purged)
 	writeJSON(w, http.StatusOK, map[string]any{"result": true})
 }
 
@@ -350,16 +347,7 @@ func (s *Server) batchDeleteRaindrops(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	// Hard-deleting trashed items drops their rows; the single-item delete also
-	// removes the stored file and refunds the quota, so batch delete must too.
-	for _, f := range purged {
-		if s.blobs != nil {
-			_ = s.blobs.Delete(f.Key)
-		}
-		if f.Size > 0 {
-			_ = s.store.AddFileUsage(r.Context(), f.Owner, -f.Size)
-		}
-	}
+	s.cleanupPurges(r.Context(), purged)
 	writeJSON(w, http.StatusOK, map[string]any{"result": true, "modified": n})
 }
 

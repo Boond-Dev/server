@@ -69,8 +69,62 @@ func (s *Store) SetUserS3Test(ctx context.Context, userID int64, ok bool, failur
 	return err
 }
 
-func (s *Store) SetBackupRemote(ctx context.Context, userID int64, id, destination, failure string) error {
-	_, err := s.DB.Exec(ctx, `UPDATE backups SET destination=$3, remote_error=$4
-		WHERE id=$1 AND user_id=$2`, id, userID, destination, failure)
-	return err
+// Reserve a location before writing so cancelled uploads remain discoverable.
+// A retry must use the same object until its previous copy has been removed.
+func (s *Store) SetBackupRemote(ctx context.Context, userID int64, id, destination, location, failure string) error {
+	tag, err := s.DB.Exec(ctx, `UPDATE backups SET destination=$3, remote_location=$4, remote_error=$5
+ WHERE id=$1 AND user_id=$2 AND status='ready' AND NOT delete_pending AND
+ (destination='local' OR (destination=$3 AND remote_location=$4))`, id, userID, destination, location, failure)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.Validation("backup", "remove the existing remote copy before changing its destination")
+	}
+	return nil
+}
+
+func (s *Store) CheckBackupLocation(ctx context.Context, userID int64, id, destination, location string) error {
+	var matches bool
+	err := s.DB.QueryRow(ctx, `SELECT destination=$3 AND remote_location=$4 FROM backups WHERE user_id=$1 AND id=$2`, userID, id, destination, location).Scan(&matches)
+	if err != nil {
+		return err
+	}
+	if !matches {
+		return domain.Validation("backup", "the S3 location has changed or is unknown. Restore the original destination settings")
+	}
+	return nil
+}
+
+func (s *Store) ClearBackupRemote(ctx context.Context, userID int64, id, location string) error {
+	tag, err := s.DB.Exec(ctx, `UPDATE backups SET destination='local',remote_error='',remote_location='' WHERE user_id=$1 AND id=$2 AND remote_location=$3`, userID, id, location)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.Validation("backup", "remote location changed")
+	}
+	return nil
+}
+
+// LeaseBackupRemote serializes remote mutation with retention and admin
+// deletion across processes. Recover after a crash without a pinned DB pool
+// connection. Callers enforce a shorter deadline on the network operation.
+func (s *Store) LeaseBackupRemote(ctx context.Context, userID int64, id string) (func(), error) {
+	var until time.Time
+	err := s.DB.QueryRow(ctx, `UPDATE backups SET remote_busy_until=now()+interval '16 minutes'
+ WHERE user_id=$1 AND id=$2 AND (remote_busy_until IS NULL OR remote_busy_until<now())
+ RETURNING remote_busy_until`, userID, id).Scan(&until)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.Validation("backup", "backup busy or unavailable")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		release, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = s.DB.Exec(release, `UPDATE backups SET remote_busy_until=NULL
+ WHERE user_id=$1 AND id=$2 AND remote_busy_until=$3`, userID, id, until)
+	}, nil
 }

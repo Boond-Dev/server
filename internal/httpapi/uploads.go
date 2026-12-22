@@ -144,6 +144,10 @@ func (s *Server) uploadRaindropCover(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if !s.store.CanSetRaindropCover(r.Context(), u.ID, item) {
+		s.fail(w, r, domain.Forbidden("no write access"))
+		return
+	}
 	oldCover := item.Cover
 	url, err := s.saveImage(w, r, u.ID, "covers/raindrop", fmt.Sprint(id), "cover", 20<<20, 0)
 	if err != nil {
@@ -152,6 +156,7 @@ func (s *Server) uploadRaindropCover(w http.ResponseWriter, r *http.Request) {
 	}
 	item, err = s.store.SetRaindropCover(r.Context(), u.ID, id, url)
 	if err != nil {
+		s.deleteMedia(u.ID, url)
 		s.fail(w, r, err)
 		return
 	}
@@ -174,6 +179,10 @@ func (s *Server) uploadCollectionCover(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if collection.Access.Level != 4 {
+		s.fail(w, r, domain.Forbidden("only the owner can set a cover"))
+		return
+	}
 	oldCover := ""
 	if len(collection.Cover) > 0 {
 		oldCover = collection.Cover[0]
@@ -185,6 +194,7 @@ func (s *Server) uploadCollectionCover(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := s.store.SetCollectionCover(r.Context(), u.ID, id, url)
 	if err != nil {
+		s.deleteMedia(u.ID, url)
 		s.fail(w, r, err)
 		return
 	}
@@ -204,6 +214,7 @@ func (s *Server) uploadAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.SetAvatar(r.Context(), u.ID, url); err != nil {
+		s.deleteMedia(u.ID, url)
 		s.fail(w, r, err)
 		return
 	}

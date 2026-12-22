@@ -13,6 +13,7 @@ $required = @(
     'index.html',
     'welcome/index.html',
     'welcome/logic.js',
+    'welcome/server.js',
     '_locales/en/messages.json'
 )
 

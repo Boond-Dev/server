@@ -1,4 +1,4 @@
-import React, { useRef, useCallback } from 'react'
+import React, { useRef, useCallback, useState } from 'react'
 import t from '~t'
 import { useSelector } from 'react-redux'
 import { user as getUser } from '~data/selectors/user'
@@ -15,12 +15,17 @@ export default function SharingLink({ collection: { slug, _id, public: pub } }) 
         : `https://${user.name}.raindrop.page/${slug||''}-${_id}`
 
     const input = useRef(null)
-    const copy = useCallback(()=>{
-        input.current.select()
-        input.current.setSelectionRange(0, 99999)
-        input.current.focus()
-        document.execCommand('copy')
-    }, [input])
+    const [feedback, setFeedback] = useState(null)
+    const copy = useCallback(async ()=>{
+        try {
+            await navigator.clipboard.writeText(link)
+            setFeedback({ link, message: 'Link copied.' })
+        } catch {
+            input.current?.focus()
+            input.current?.select()
+            setFeedback({ link, message: 'Copy the link manually from the field above.' })
+        }
+    }, [link])
 
     if (!pub)
         return null
@@ -49,6 +54,7 @@ export default function SharingLink({ collection: { slug, _id, public: pub } }) 
                     {t.s('copyURL')}
                 </Button>
             </Buttons>
+            <div role='status'>{feedback?.link === link && feedback.message}</div>
         </Layout>
     )
 }

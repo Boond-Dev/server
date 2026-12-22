@@ -1,3 +1,5 @@
+import { normalizeServerURL, checkServer } from './server.js'
+
 function debounce(func, wait, immediate) {
     let timeout
     return function executedFunction() {
@@ -48,38 +50,6 @@ const scrollByPage = debounce((right)=>{
     })
 }, 300, true)
 
-function normalizeServerURL(raw) {
-    let value = String(raw || '').trim()
-    if (!value)
-        throw new Error('Enter your Boond server URL')
-    if (!/^[a-z]+:\/\//i.test(value))
-        value = 'https://' + value
-    let url
-    try {
-        url = new URL(value)
-    } catch {
-        throw new Error('That is not a valid URL')
-    }
-    if (url.protocol !== 'http:' && url.protocol !== 'https:')
-        throw new Error('Use an http:// or https:// URL')
-    return url.origin
-}
-
-function extensionStorageSet(key, value) {
-    const ext = typeof browser !== 'undefined' ? browser : chrome
-    if (!ext || !ext.storage || !ext.storage.local)
-        return Promise.resolve()
-    return new Promise(resolve=>{
-        try {
-            const result = ext.storage.local.set({ [key]: value }, resolve)
-            if (result && typeof result.then === 'function')
-                result.then(resolve).catch(resolve)
-        } catch {
-            resolve()
-        }
-    })
-}
-
 async function requestServerPermission(origin) {
     const ext = typeof browser !== 'undefined' ? browser : chrome
     if (!ext || !ext.permissions || !ext.permissions.request)
@@ -112,10 +82,16 @@ function initServerSetup() {
     const button = document.querySelector('#save-server')
     const configured = localStorage.getItem('boond_server_url')
 
-    if (!configured)
-        setup.hidden = false
+    if (configured)
+        return false
 
-    button.addEventListener('click', async ()=>{
+    setup.hidden = false
+    for (const sibling of document.body.children)
+        if (sibling !== setup) sibling.inert = true
+    input.focus()
+    setup.querySelector('form').addEventListener('submit', async event=>{
+        event.preventDefault()
+        if (button.disabled) return
         error.textContent = ''
         button.disabled = true
         try {
@@ -124,41 +100,26 @@ function initServerSetup() {
             if (!granted)
                 throw new Error('Allow access to this server to continue')
             await requestTabsPermission()
+            await checkServer(origin)
+            const ext = typeof browser !== 'undefined' ? browser : chrome
+            await ext.storage.local.set({ boond_server_url: origin })
             localStorage.setItem('boond_server_url', origin)
-            await extensionStorageSet('boond_server_url', origin)
             window.location.replace('/index.html')
         } catch (e) {
+            input.focus()
             error.textContent = e.message || 'Could not save that URL'
         } finally {
             button.disabled = false
         }
     })
-}
-
-// The sign-up button must target the user's own server; the upstream page pointed
-// it at app.raindrop.io, which is not part of a self-hosted deployment.
-function initSignupLink() {
-    const link = document.querySelector('#welcome-signup')
-    if (!link)
-        return
-    const server = localStorage.getItem('boond_server_url')
-    if (!server) {
-        // No server configured yet: send the user to the setup form above.
-        link.addEventListener('click', e=>{
-            e.preventDefault()
-            document.querySelector('#server-setup')?.scrollIntoView({ behavior: 'smooth' })
-            document.querySelector('#server-url')?.focus()
-        })
-        return
-    }
-    link.href = server.replace(/\/+$/, '') + '/account/signup'
-    link.target = '_blank'
-    link.rel = 'noopener'
+    return true
 }
 
 window.onload = ()=>{
-    initServerSetup()
-    initSignupLink()
+    if (initServerSetup()) return
+    checkServer(localStorage.getItem('boond_server_url')).then(config=>{
+        document.querySelector('#welcome-signup').hidden = !config.signupEnabled
+    }).catch(()=>{})
 
     //browser detection
     document.documentElement.classList.add(detectSystem())

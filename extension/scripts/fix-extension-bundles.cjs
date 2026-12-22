@@ -28,13 +28,14 @@ function write(file, text) {
 function removeCoreJSCycle(file) {
     let text = read(file)
     const before = text
-    // Match only the 85410 globalThis helper, not the other retained 24007
-    // import in the lodash-related module.
-    text = text.replace(/(85410\(e,t,[a-z]\)\{)[a-z]\(24007\);/, '$1')
+    // The helper's module ID varies with the checkout path. Identify it by
+    // its global object check so unrelated imports keep their side effects.
+    const helper = /(\d+\(e,t,([a-z])\)\{)(?:\2\(24007\);)?(?=var [a-z]=function\(e\)\{return e&&e\.Math==Math&&e\};e\.exports=[a-z]\("object"==typeof globalThis)/g
+    if (Array.from(text.matchAll(helper)).length !== 1)
+        throw new Error('Expected one core-js global object helper in ' + file)
+    text = text.replace(helper, '$1')
     if (text === before) {
-        if (/85410\(e,t,[a-z]\)\{var/.test(text))
-            return
-        throw new Error(`core-js cycle marker not found in ${file}`)
+        return
     }
     write(file, text)
 }

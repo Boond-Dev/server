@@ -6,8 +6,8 @@ This repository ships **both** a server image and a web image from the same comm
 Follow this every time, without being asked:
 
 1. **Version**
-   - The latest built release is **v0.16.21** (server and web).
-   - The next build must be **v0.16.22**, then **v0.16.23**, **v0.16.24**, ...
+   - The latest built release is **v0.16.37** (server and web).
+   - The next build must be **v0.16.38**, then **v0.16.39**, **v0.16.40**, ...
    - Every commit advances `VERSION` by one patch within the current series, so each
      commit names the version it ships as.
    - Never reuse a version tag. Never silently fall back to `latest` only.
@@ -27,7 +27,7 @@ Follow this every time, without being asked:
 3. **Build both images with the same version**
    - Server: `.github/workflows/build-push.yml`
    - Web: `.github/workflows/build-web.yml`
-   - Dispatch both with `tags=vX.Y.Z,latest`, using the next version (currently `v0.16.22`).
+   - Dispatch both with `tags=vX.Y.Z,latest`, using the next version (currently `v0.16.38`).
    - Both workflows resolve tags themselves: they always publish `v<VERSION>` and
      `latest`, whatever the input says, and fail a tag push whose ref disagrees with
      the `VERSION` file. Extra tags in the input are kept, never substituted.

@@ -49,10 +49,14 @@ func (l *Local) Put(key string, r io.Reader, max int64) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	dirMode, fileMode := os.FileMode(0o755), os.FileMode(0o644)
+	if strings.HasPrefix(filepath.ToSlash(key), "backups/") {
+		dirMode, fileMode = 0o700, 0o600
+	}
+	if err := os.MkdirAll(filepath.Dir(p), dirMode); err != nil {
 		return 0, err
 	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, fileMode)
 	if err != nil {
 		return 0, err
 	}

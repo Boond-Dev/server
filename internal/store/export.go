@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/boond-dev/server/internal/domain"
+	"github.com/jackc/pgx/v5"
 )
 
 func (s *Store) ExportRaindrops(ctx context.Context, userID, collectionID int64, search, sort string, ids []int64) ([]*domain.Raindrop, error) {
@@ -36,7 +37,54 @@ func (s *Store) ExportRaindrops(ctx context.Context, userID, collectionID int64,
 // Unlike CollectionPaths this preserves titles containing "/" and enables a
 // nested HTML/JSON backup tree.
 func (s *Store) ExportCollections(ctx context.Context, userID int64) ([]*domain.Collection, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id, parent_id, title, description, slug, public,
+	return exportCollections(ctx, s.DB, userID)
+}
+
+type exportReader interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+// BackupSnapshot reads related rows in a single snapshot, bypassing any older request cache.
+func (s *Store) BackupSnapshot(ctx context.Context, userID int64) ([]*domain.Raindrop, []*domain.Collection, error) {
+	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback(context.Background())
+	cols, err := exportCollections(ctx, tx, userID)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := tx.Query(ctx, `SELECT `+raindropColumns+` FROM raindrops r JOIN users cu ON cu.id=r.creator_id
+ WHERE r.deleted_at IS NULL AND ((r.owner_id=$1 AND r.collection_id IN (-1,-99))
+ OR r.collection_id IN (`+accessibleIDsSQL+`))
+ ORDER BY r.collection_id, r.order_index, r.id LIMIT 100001`, userID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var items []*domain.Raindrop
+	for rows.Next() {
+		item, err := scanRaindrop(rows)
+		if err != nil {
+			return nil, nil, err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	if len(items) > 100000 || len(cols) > 100000 {
+		return nil, nil, domain.Validation("backup", "restore supports at most 100000 bookmarks and folders each")
+	}
+	if err := loadBatchTagsAndHighlights(ctx, tx, userID, items); err != nil {
+		return nil, nil, err
+	}
+	return items, cols, tx.Commit(ctx)
+}
+
+func exportCollections(ctx context.Context, db exportReader, userID int64) ([]*domain.Collection, error) {
+	rows, err := db.Query(ctx, `SELECT id, parent_id, title, description, slug, public,
 		expanded, view, sort, color, cover, created_at, updated_at
 		FROM collections WHERE owner_id=$1 ORDER BY sort, id`, userID)
 	if err != nil {

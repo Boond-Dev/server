@@ -4,25 +4,8 @@ import browser from '~target/extension/browser'
 
 import { Title, Label, SubLabel, Text, Separator } from '~co/common/form'
 import Button from '~co/common/button'
-import { Error } from '~co/overlay/dialog'
-
-function normalizeServerURL(raw) {
-    let value = String(raw || '').trim()
-    if (!value)
-        throw new Error('Enter your Boond server URL')
-    if (!/^[a-z]+:\/\//i.test(value))
-        value = 'https://' + value
-
-    let url
-    try {
-        url = new URL(value)
-    } catch (e) {
-        throw new Error('That is not a valid URL')
-    }
-    if (url.protocol !== 'http:' && url.protocol !== 'https:')
-        throw new Error('Use an http:// or https:// URL')
-    return url.origin
-}
+import { Error as showError } from '~co/overlay/dialog'
+import { normalizeServerURL, checkServer } from '~assets/target/extension/welcome/server'
 
 export default function SettingsExtensionServer() {
     const current = (typeof localStorage !== 'undefined' && localStorage.getItem('boond_server_url')) || ''
@@ -40,20 +23,12 @@ export default function SettingsExtensionServer() {
             if (!granted)
                 throw new Error('Allow access to this server to continue')
 
-            let response
-            try {
-                response = await fetch(origin + '/healthz', { credentials: 'include' })
-            } catch (e) {
-                throw new Error('Could not reach that Boond server')
-            }
-            if (!response.ok)
-                throw new Error('That URL did not respond like a Boond server')
-
-            localStorage.setItem('boond_server_url', origin)
+            await checkServer(origin)
             await browser.storage.local.set({ boond_server_url: origin })
+            localStorage.setItem('boond_server_url', origin)
             window.location.reload()
         } catch (e) {
-            Error(e)
+            showError(e)
             setSaving(false)
         }
     }, [value, saving])
@@ -61,8 +36,9 @@ export default function SettingsExtensionServer() {
     return (
         <>
             <Title>Server</Title>
-            <Label>Boond server URL</Label>
+            <Label id="server-label">Boond API URL</Label>
             <Text
+                aria-labelledby='server-label'
                 type='url'
                 value={value}
                 disabled={saving}

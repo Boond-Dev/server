@@ -580,24 +580,14 @@ func (s *Server) adminBatchDeleteBackups(w http.ResponseWriter, r *http.Request)
 			failed++
 			continue
 		}
-		b, userID, err := s.store.AdminBackup(r.Context(), id)
+		_, userID, err := s.store.AdminBackup(r.Context(), id)
 		if err != nil {
 			failed++
 			continue
 		}
-		if _, err := s.store.AdminDeleteBackup(r.Context(), id); err != nil {
+		if err := s.removeBackup(r.Context(), userID, id); err != nil {
 			failed++
 			continue
-		}
-		if s.blobs != nil {
-			for _, ext := range []string{"html", "csv", "zip"} {
-				_ = s.blobs.Delete(fmt.Sprintf("backups/%d/%s/backup.%s", userID, id, ext))
-			}
-		}
-		if b.Destination != "" && b.Destination != "local" {
-			if client, err := s.s3ForBackupDestination(r.Context(), userID, b.Destination); err == nil && client != nil {
-				_ = client.DeleteBackup(r.Context(), userID, id)
-			}
 		}
 		deleted++
 	}
@@ -629,7 +619,7 @@ func (s *Server) adminDownloadBackup(w http.ResponseWriter, r *http.Request) {
 		http.ServeContent(w, r, "backup.zip", time.Time{}, io.NewSectionReader(f, 0, size))
 		return
 	}
-	client, err := s.s3ForBackupDestination(r.Context(), userID, b.Destination)
+	client, err := s.backupClient(r.Context(), userID, id, b.Destination)
 	if err != nil || client == nil {
 		s.fail(w, r, domain.NotFound("backup not found"))
 		return
@@ -649,25 +639,14 @@ func (s *Server) adminDeleteBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	b, userID, lookupErr := s.store.AdminBackup(r.Context(), id)
+	_, userID, lookupErr := s.store.AdminBackup(r.Context(), id)
 	if lookupErr != nil {
 		s.fail(w, r, lookupErr)
 		return
 	}
-	userID, err := s.store.AdminDeleteBackup(r.Context(), id)
-	if err != nil {
+	if err := s.removeBackup(r.Context(), userID, id); err != nil {
 		s.fail(w, r, err)
 		return
-	}
-	if s.blobs != nil {
-		for _, ext := range []string{"html", "csv", "zip"} {
-			_ = s.blobs.Delete(fmt.Sprintf("backups/%d/%s/backup.%s", userID, id, ext))
-		}
-	}
-	if b.Destination != "" && b.Destination != "local" {
-		if client, err := s.s3ForBackupDestination(r.Context(), userID, b.Destination); err == nil && client != nil {
-			_ = client.DeleteBackup(r.Context(), userID, id)
-		}
 	}
 	s.audit(r, "admin.backup.delete", id, map[string]any{"user_id": userID})
 	writeJSON(w, http.StatusOK, map[string]any{"result": true})

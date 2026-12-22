@@ -273,20 +273,9 @@ func (s *Server) collectionLastAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) emptyTrash(r *http.Request, userID int64) error {
-	files, err := s.store.TrashFiles(r.Context(), userID)
-	if err != nil {
-		return err
-	}
-	if err := s.store.EmptyTrash(r.Context(), userID); err != nil {
-		return err
-	}
-	for _, f := range files {
-		if s.blobs != nil && f.Key != "" {
-			_ = s.blobs.Delete(f.Key)
-		}
-		_ = s.store.AddFileUsage(r.Context(), userID, -f.Size)
-	}
-	return nil
+	files, err := s.store.PurgeTrash(r.Context(), userID)
+	s.cleanupPurges(r.Context(), files)
+	return err
 }
 
 func (s *Server) covers(w http.ResponseWriter, r *http.Request) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -100,8 +101,13 @@ func publicIP(ip net.IP) bool {
 
 // Test verifies write and delete permission without retaining an object.
 func (c *Client) Test(ctx context.Context) error {
-	key := path.Join(c.Prefix, ".boond-connection-test")
-	if err := c.put(ctx, key, []byte("boond test"), "text/plain"); err != nil {
+	key := path.Join(c.Prefix, ".boond-connection-test-"+rand.Text())
+	req, err := c.request(ctx, http.MethodPut, key, []byte("boond test"), "text/plain")
+	if err != nil {
+		return err
+	}
+	req.Header.Set("If-None-Match", "*")
+	if err := c.do(req); err != nil {
 		return err
 	}
 	return c.delete(ctx, key)
@@ -141,6 +147,11 @@ func (c *Client) DownloadBackup(ctx context.Context, userID int64, backupID stri
 		return nil, fmt.Errorf("backup in s3 exceeds the %d byte download limit", maxBackupBytes)
 	}
 	return body, nil
+}
+
+// Location identifies the exact object without retaining credentials.
+func (c *Client) Location(userID int64, backupID string) string {
+	return fmt.Sprintf("%q/%t/%q/%q", c.Endpoint, c.PathStyle, c.Bucket, c.backupKey(userID, backupID))
 }
 
 func (c *Client) backupKey(userID int64, backupID string) string {

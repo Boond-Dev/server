@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -33,6 +35,26 @@ func TestLocalPutOpenDelete(t *testing.T) {
 	}
 	if _, _, err := l.Open("covers/1/a.txt"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestLocalBackupPermissions(t *testing.T) {
+	l, err := NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := "backups/7/abc/backup.zip"
+	if _, err := l.Put(key, bytes.NewBufferString("private"), 32); err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{"backups", "backups/7", "backups/7/abc", key} {
+		info, err := os.Stat(filepath.Join(l.Root, part))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if os.PathSeparator != '\\' && info.Mode().Perm()&0077 != 0 {
+			t.Errorf("unexpected permissions on %s: %v", part, info.Mode())
+		}
 	}
 }
 

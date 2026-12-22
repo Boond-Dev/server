@@ -5,6 +5,8 @@ import Layout from './layout'
 import Redirect from './redirect'
 import Login from './login'
 import Signup from './signup'
+import Lost from './lost'
+import TfaRevoke from './tfa/revoke'
 import TfaLogin from './tfa/login'
 
 // Self-hosted extension: everything the upstream account area routes to the hosted
@@ -20,6 +22,8 @@ export default function PageAccount() {
                 <Route path='extension' element={<Login />} />
                 <Route path='login' element={<Login />} />
                 <Route path='signup' element={<Signup />} />
+                <Route path='lost' element={<Lost />} />
+                <Route path='tfa/revoke/:token' element={<TfaRevoke />} />
                 <Route path='tfa/login/:token' element={<TfaLogin />} />
             </Route>
         </Route>

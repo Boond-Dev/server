@@ -189,7 +189,7 @@ func Load() (Config, error) {
 		S3SSE:                 os.Getenv("BOOND_S3_SSE"),
 		RenderURL:             os.Getenv("BOOND_RENDER_URL"),
 	}
-	cfg.SecureCookies = envBool("BOOND_SECURE_COOKIES", public.Scheme == "https")
+	cfg.SecureCookies = envBool("BOOND_SECURE_COOKIES", public.Scheme == "https" || api.Scheme == "https")
 	cfg.CSRFRequireClient = envBool("BOOND_CSRF_REQUIRE_CLIENT", true)
 
 	secret, rotated, err := loadOrCreateSecret(cfg.StoragePath)
